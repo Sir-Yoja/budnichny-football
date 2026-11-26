@@ -24,6 +24,7 @@ const fmtDate=(v:string)=>{ if(!v)return '—'; const d=new Date(`${v}T00:00:00`
 const dayName=(v:string)=>{ if(!v)return ''; const d=new Date(`${v}T00:00:00`); return new Intl.DateTimeFormat('ru-RU',{weekday:'long'}).format(d).toUpperCase(); };
 const localDateKey=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 const isOwnerPlayer=(player:any)=>String(player?.id)==='7'||['сергеев сергей','сергей сергеев'].includes(String(player?.name||'').trim().toLocaleLowerCase('ru-RU'));
+const isProtectedAdminPlayer=(player:any,badges:any[]=[])=> isOwnerPlayer(player)||badges.some((badge:any)=>String(badge.player_id)===String(player?.id)&&badge.is_admin===true);
 const DEBUFF_START_DATE='2026-11-01';
 const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localDateKey())=>{
  const dates=Array.from(new Set(rosterRows.filter(row=>row?.game_day_id!==null&&row?.game_day_id!==undefined).map(row=>{
@@ -124,10 +125,21 @@ export default function App(){
     const loadedPlayers=[...(state?.players||w.players||[])];
     setPlayers(loadedPlayers); setDays([...(state?.days||w.days||[])]); setTeams([...(state?.teams||w.teams||[])]); setGames([...(state?.games||w.games||[])]); setDayPlayers([...(state?.dayPlayers||w.dayPlayers||[])]);
     setIcons({...((w.__leagueIcons||{}) as Record<string,string>)});
+    let loadedBadges:any[]=[];
+    try{const badgeResult=await w.sb?.rpc('get_player_account_badges');if(!badgeResult?.error){loadedBadges=badgeResult?.data||[];setPlayerAccountBadges(loadedBadges);}else console.warn('Не удалось загрузить отметки аккаунтов игроков:',badgeResult.error);}catch(error){console.warn('Не удалось загрузить отметки аккаунтов игроков:',error);}
     try{
       // Use the same canonical roster source as the displayed game-day count.
       const attendanceDays=state?.dayPlayers||w.dayPlayers||[];
       for(const player of loadedPlayers){
+        // Admin accounts are exempt from every debuff condition. Also clean up any old manual flag.
+        if(isProtectedAdminPlayer(player,loadedBadges)){
+          if(player.debuff_enabled||Number(player.debuff_amount)!==0){
+            const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id);
+            if(!cleared?.error){player.debuff_enabled=false;player.debuff_amount=0;}
+            else console.warn('Не удалось снять дебафф с администратора:',cleared.error);
+          }
+          continue;
+        }
         if(!player.debuff_enabled)continue;
         const effects=getAttendanceEffects(attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),state?.days||w.days||[],state?.games||w.games||[]);
         // An active debuff is automatically cleared as soon as a new attended game day is recorded.
@@ -148,7 +160,6 @@ export default function App(){
       }
       setPlayers([...loadedPlayers]);
     }catch(error){console.warn('Не удалось обновить эффекты посещаемости:',error);}
-    try{const badgeResult=await w.sb?.rpc('get_player_account_badges');if(!badgeResult?.error)setPlayerAccountBadges(badgeResult?.data||[]);else console.warn('Не удалось загрузить отметки аккаунтов игроков:',badgeResult.error);}catch(error){console.warn('Не удалось загрузить отметки аккаунтов игроков:',error);}
     try{
       const current=(await w.sb?.auth.getSession())?.data?.session||null;
       setSession(current);
@@ -583,6 +594,7 @@ export default function App(){
     if(!adminVerified)throw new Error('Переключатель доступен только администратору.');
     const w=getEngine();if(!w?.sb)throw new Error('Нет подключения к базе данных.');
     const player=players.find((item:any)=>String(item.id)===String(playerId));if(!player)throw new Error('Игрок не найден.');
+    if(isProtectedAdminPlayer(player,playerAccountBadges))throw new Error('Администратор полностью исключён из системы дебаффов.');
     const effects=getAttendanceEffects(dayPlayers.filter((row:any)=>String(row.player_id)===String(playerId)),days,games);
     const nextAmount=enabled?effects.totalDebuff:0;
     if(enabled&&nextAmount<=0)throw new Error('Игрок пока не попадает под условия дебаффа.');
@@ -627,9 +639,10 @@ export default function App(){
     const playedDays=new Set(entries.map((x:any)=>String(x.game_day_id))).size;
     const effects=getAttendanceEffects(dayPlayers.filter((x:any)=>String(x.player_id)===String(p.id)),days,games);
     const baseRating=Number(totals?.rating),base=Number.isFinite(baseRating)?baseRating:5;
-    const absenceDebuff=p.debuff_enabled?Number(p.debuff_amount)||effects.totalDebuff:0;
+    const protectedAdmin=isProtectedAdminPlayer(p,playerAccountBadges);
+    const absenceDebuff=!protectedAdmin&&p.debuff_enabled?Number(p.debuff_amount)||effects.totalDebuff:0;
     const adjustedRating=base+effects.loyaltyBonus-absenceDebuff;
-    const s={...(totals||{goals:0,assists:0,gp:0,saves:0,conceded:0,ownGoals:0,rating:5}),days:playedDays,baseRating:base,loyaltyBonus:effects.loyaltyBonus,absenceDebuff,absenceDays:effects.absenceDays,candidateDebuff:effects.candidateDebuff,streakDays:effects.streakDays,rating:Number((isOwnerPlayer(p)?Math.max(7,adjustedRating):adjustedRating).toFixed(2))};
+    const s={...(totals||{goals:0,assists:0,gp:0,saves:0,conceded:0,ownGoals:0,rating:5}),days:playedDays,baseRating:base,loyaltyBonus:effects.loyaltyBonus,absenceDebuff,absenceDays:effects.absenceDays,candidateDebuff:protectedAdmin?0:effects.candidateDebuff,streakDays:effects.streakDays,rating:Number((isOwnerPlayer(p)?Math.max(7,adjustedRating):adjustedRating).toFixed(2))};
     return {p,s};
   }).sort((a,b)=>(b.s.rating||0)-(a.s.rating||0)),[players,dayPlayers,games,teams,days,ready]);
 
@@ -661,7 +674,7 @@ export default function App(){
     {newPlayerOpen && <PlayerModal onClose={()=>setNewPlayerOpen(false)} onSave={addPlayer}/>}
     {newDayOpen && <CreateGameDayModal engine={getEngine()} onClose={()=>setNewDayOpen(false)} onSaved={async(createdDay)=>{setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);setTab('home');await refresh();setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);}}/>}
     {editingPlayer && <PlayerModal player={editingPlayer} onClose={()=>setEditingPlayer(null)} onSave={updatePlayer}/>}
-    {playerProfile && <PlayerProfileModal player={playerProfile} days={days} teams={teams} dayPlayers={dayPlayers} games={games} icons={icons} engine={getEngine()} isAdmin={showAdminView} onToggleDebuff={togglePlayerDebuff} onClose={()=>setPlayerProfile(null)}/>}
+    {playerProfile && <PlayerProfileModal player={playerProfile} days={days} teams={teams} dayPlayers={dayPlayers} games={games} icons={icons} engine={getEngine()} isAdmin={showAdminView} isProtectedAdmin={isProtectedAdminPlayer(playerProfile,playerAccountBadges)} onToggleDebuff={togglePlayerDebuff} onClose={()=>setPlayerProfile(null)}/>}
     {dayModal!==null && <div className="legacy-modal-shell"><button className="shell-close" onClick={closeLegacyModal} aria-label="Закрыть окно"><X/></button></div>}
     {quickEntryOpen && session && <QuickEntryModal players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onClose={()=>setQuickEntryOpen(false)} onSaved={async()=>{await refresh();}}/>}
     {editDayId!==null && <EditDayModal dayId={editDayId} players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onClose={closeEditModal} onSaved={async()=>{setEditDayId(null);await refresh();}}/>}
@@ -1414,7 +1427,7 @@ function LoyaltyProgress({totalDays,absenceDebuff=0,absenceDays=0}:{totalDays:nu
   </div>;
 }
 
-function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,engine,isAdmin,onToggleDebuff}:{player:any;days:any[];teams:any[];dayPlayers:any[];games:any[];icons:Record<string,string>;onClose:()=>void;engine:any;isAdmin:boolean;onToggleDebuff:(playerId:number,enabled:boolean)=>Promise<any>}){
+function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,engine,isAdmin,isProtectedAdmin,onToggleDebuff}:{player:any;days:any[];teams:any[];dayPlayers:any[];games:any[];icons:Record<string,string>;onClose:()=>void;engine:any;isAdmin:boolean;isProtectedAdmin:boolean;onToggleDebuff:(playerId:number,enabled:boolean)=>Promise<any>}){
   const [debuffBusy,setDebuffBusy]=useState(false),[debuffError,setDebuffError]=useState('');
   const toggleDebuff=async()=>{if(debuffBusy)return;setDebuffBusy(true);setDebuffError('');try{await onToggleDebuff(Number(player.id),!player.debuff_enabled);}catch(error:any){setDebuffError(error?.message||'Не удалось изменить дебафф.');}finally{setDebuffBusy(false);}};
   const icon=(name:string,size=28)=>icons[name]?<img className="profile-icon" src={icons[name]} style={{width:size,height:size}} alt=""/>:<span className="profile-icon-fallback">•</span>;
@@ -1437,7 +1450,7 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,en
     const rawRating=Number(getEngine()?.dayRatingForEntry?.(x)); const rating=Number.isFinite(rawRating)?rawRating:(player.is_goalkeeper?5.5:5);
     return {x,d,t,r,rating};
   }).sort((a,b)=>(b.d?.game_date||'').localeCompare(a.d?.game_date||''));
-  const savedOverall=Number(getEngine()?.playerTotals?.(player)?.rating); const baseOverall=Number.isFinite(savedOverall)?savedOverall:(history.length?history.reduce((s,x)=>s+x.rating,0)/history.length:(player.is_goalkeeper?5.5:5)); const effects=getAttendanceEffects(dayPlayers.filter((x:any)=>String(x.player_id)===String(player.id)),days,games); const absenceDebuff=player.debuff_enabled?Number(player.debuff_amount)||effects.totalDebuff:0; const adjustedOverall=baseOverall+effects.loyaltyBonus-absenceDebuff; const overall=Number((isOwnerPlayer(player)?Math.max(7,adjustedOverall):adjustedOverall).toFixed(2));
+  const savedOverall=Number(getEngine()?.playerTotals?.(player)?.rating); const baseOverall=Number.isFinite(savedOverall)?savedOverall:(history.length?history.reduce((s,x)=>s+x.rating,0)/history.length:(player.is_goalkeeper?5.5:5)); const effects=getAttendanceEffects(dayPlayers.filter((x:any)=>String(x.player_id)===String(player.id)),days,games); const absenceDebuff=!isProtectedAdmin&&player.debuff_enabled?Number(player.debuff_amount)||effects.totalDebuff:0; const adjustedOverall=baseOverall+effects.loyaltyBonus-absenceDebuff; const overall=Number((isOwnerPlayer(player)?Math.max(7,adjustedOverall):adjustedOverall).toFixed(2));
   return <div className="modal-backdrop profile-backdrop">
     <div className="modal-card profile-card">
       <button className="modal-x" onClick={onClose} aria-label="Закрыть"><X/></button>
@@ -1447,7 +1460,8 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,en
         <LoyaltyProgress totalDays={effects.streakDays} absenceDebuff={absenceDebuff} absenceDays={effects.absenceDays}/>
         {player.debuff_enabled&&<><div className="loyalty-debuff-shade"/><div className="loyalty-debuff-stamp">ДЕБАФФ ВКЛЮЧЕН</div></>}
       </div>
-      {isAdmin&&playedDays>=3&&<div className="admin-debuff-control">
+      {isProtectedAdmin&&<div className="admin-debuff-control"><div><strong>Администратор</strong><small>Дебафф не применяется — аккаунт исключён из условий неактивности</small></div></div>}
+      {isAdmin&&playedDays>=3&&!isProtectedAdmin&&<div className="admin-debuff-control">
         <div><strong>Ручное управление дебаффом</strong><small>{player.debuff_enabled? `Активен · −${absenceDebuff.toFixed(2)} к рейтингу` : effects.candidateDebuff>0? `Кандидат · −${effects.candidateDebuff.toFixed(2)} по текущему отсутствию` : 'Пока не попадает под условия'}</small></div>
         <button type="button" className={player.debuff_enabled?'admin-debuff-toggle active':'admin-debuff-toggle'} disabled={debuffBusy||(!player.debuff_enabled&&effects.candidateDebuff<=0)} aria-pressed={!!player.debuff_enabled} onClick={toggleDebuff}>{debuffBusy?'СОХРАНЯЮ…':player.debuff_enabled?'ВЫКЛЮЧИТЬ ДЕБАФФ':'ВКЛЮЧИТЬ ДЕБАФФ'}</button>
         {debuffError&&<div className="admin-debuff-error">{debuffError}</div>}
