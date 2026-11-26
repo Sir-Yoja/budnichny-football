@@ -1458,7 +1458,7 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,en
       <div className="profile-title-row"><div><h2>{player.name}</h2><p className="muted">{player.position||'Игрок'}{player.is_goalkeeper?' · Вратарь':''}</p></div><div className="profile-rating"><span>{icon('rating',38)}</span><small>Общий рейтинг</small><b>{overall.toFixed(2)}</b><em className={playedDays>=3?'profile-rating-status confirmed':'profile-rating-status preliminary'}>{playedDays>=3?'Подтверждённый рейтинг':`Предварительный · ещё ${3-playedDays} ${playedDays===2?'игровой день':'игровых дня'} до подтверждения`}</em></div></div>
       <div className="loyalty-debuff-wrap" style={{margin:'16px 0 12px'}}>
         <LoyaltyProgress totalDays={effects.streakDays} absenceDebuff={absenceDebuff} absenceDays={effects.absenceDays}/>
-        {player.debuff_enabled&&<><div className="loyalty-debuff-shade"/><div className="loyalty-debuff-stamp">ДЕБАФФ ВКЛЮЧЕН</div></>}
+        {!isProtectedAdmin&&player.debuff_enabled&&<><div className="loyalty-debuff-shade"/><div className="loyalty-debuff-stamp">ДЕБАФФ ВКЛЮЧЕН</div></>}
       </div>
       {isProtectedAdmin&&<div className="admin-debuff-control"><div><strong>Администратор</strong><small>Дебафф не применяется — аккаунт исключён из условий неактивности</small></div></div>}
       {isAdmin&&playedDays>=3&&!isProtectedAdmin&&<div className="admin-debuff-control">
