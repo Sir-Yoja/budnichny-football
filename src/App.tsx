@@ -607,6 +607,19 @@ export default function App(){
     setPlayerProfile((prev:any)=>prev&&String(prev.id)===String(playerId)?{...prev,...result.data}:prev);
     return result.data;
   };
+  const togglePlayerCancelledDay=async(playerId:number,cancelled:boolean)=>{
+    if(!adminVerified)throw new Error('Отметка доступна только администратору.');
+    const w=getEngine();if(!w?.sb)throw new Error('Нет подключения к базе данных.');
+    const player=players.find((item:any)=>String(item.id)===String(playerId));if(!player)throw new Error('Игрок не найден.');
+    const today=localDateKey();
+    const current=Array.isArray(player.cancelled_absence_dates)?player.cancelled_absence_dates.map((date:any)=>String(date).slice(0,10)):[];
+    const next=cancelled?Array.from(new Set([...current,today])).sort():current.filter((date:string)=>date!==today);
+    const result=await w.sb.from('players').update({cancelled_absence_dates:next}).eq('id',playerId).select().single();
+    if(result?.error)throw result.error;
+    setPlayers(prev=>prev.map((item:any)=>String(item.id)===String(playerId)?{...item,...result.data}:item));
+    setPlayerProfile((prev:any)=>prev&&String(prev.id)===String(playerId)?{...prev,...result.data}:prev);
+    return result.data;
+  };
   const deletePlayer=async(id:number)=>{
     if(!confirm('Удалить игрока и всю его статистику, в том числе по отдельным матчам?'))return;
     const w=getEngine();if(!w?.sb){alert('Нет подключения к базе данных.');return;}
@@ -677,7 +690,7 @@ export default function App(){
     {newPlayerOpen && <PlayerModal onClose={()=>setNewPlayerOpen(false)} onSave={addPlayer}/>}
     {newDayOpen && <CreateGameDayModal engine={getEngine()} onClose={()=>setNewDayOpen(false)} onSaved={async(createdDay)=>{setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);setTab('home');await refresh();setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);}}/>}
     {editingPlayer && <PlayerModal player={editingPlayer} onClose={()=>setEditingPlayer(null)} onSave={updatePlayer}/>}
-    {playerProfile && <PlayerProfileModal player={playerProfile} days={days} teams={teams} dayPlayers={dayPlayers} games={games} icons={icons} engine={getEngine()} isAdmin={showAdminView} isProtectedAdmin={isProtectedAdminPlayer(playerProfile,playerAccountBadges)} onToggleDebuff={togglePlayerDebuff} onClose={()=>setPlayerProfile(null)}/>}
+    {playerProfile && <PlayerProfileModal player={playerProfile} days={days} teams={teams} dayPlayers={dayPlayers} games={games} icons={icons} engine={getEngine()} isAdmin={showAdminView} isProtectedAdmin={isProtectedAdminPlayer(playerProfile,playerAccountBadges)} onToggleDebuff={togglePlayerDebuff} onToggleCancelledDay={togglePlayerCancelledDay} onClose={()=>setPlayerProfile(null)}/>}
     {dayModal!==null && <div className="legacy-modal-shell"><button className="shell-close" onClick={closeLegacyModal} aria-label="Закрыть окно"><X/></button></div>}
     {quickEntryOpen && session && <QuickEntryModal players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onClose={()=>setQuickEntryOpen(false)} onSaved={async()=>{await refresh();}}/>}
     {editDayId!==null && <EditDayModal dayId={editDayId} players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onClose={closeEditModal} onSaved={async()=>{setEditDayId(null);await refresh();}}/>}
@@ -1430,8 +1443,11 @@ function LoyaltyProgress({totalDays,absenceDebuff=0,absenceDays=0}:{totalDays:nu
   </div>;
 }
 
-function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,engine,isAdmin,isProtectedAdmin,onToggleDebuff}:{player:any;days:any[];teams:any[];dayPlayers:any[];games:any[];icons:Record<string,string>;onClose:()=>void;engine:any;isAdmin:boolean;isProtectedAdmin:boolean;onToggleDebuff:(playerId:number,enabled:boolean)=>Promise<any>}){
+function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,engine,isAdmin,isProtectedAdmin,onToggleDebuff,onToggleCancelledDay}:{player:any;days:any[];teams:any[];dayPlayers:any[];games:any[];icons:Record<string,string>;onClose:()=>void;engine:any;isAdmin:boolean;isProtectedAdmin:boolean;onToggleDebuff:(playerId:number,enabled:boolean)=>Promise<any>;onToggleCancelledDay:(playerId:number,cancelled:boolean)=>Promise<any>}){
   const [debuffBusy,setDebuffBusy]=useState(false),[debuffError,setDebuffError]=useState('');
+  const [cancelledBusy,setCancelledBusy]=useState(false),[cancelledError,setCancelledError]=useState('');
+  const cancelledToday=(Array.isArray(player.cancelled_absence_dates)?player.cancelled_absence_dates:[]).some((date:any)=>String(date).slice(0,10)===localDateKey());
+  const toggleCancelledDay=async()=>{if(cancelledBusy)return;setCancelledBusy(true);setCancelledError('');try{await onToggleCancelledDay(Number(player.id),!cancelledToday);}catch(error:any){setCancelledError(error?.message||'Не удалось сохранить отметку.');}finally{setCancelledBusy(false);}};
   const toggleDebuff=async()=>{if(debuffBusy)return;setDebuffBusy(true);setDebuffError('');try{await onToggleDebuff(Number(player.id),!player.debuff_enabled);}catch(error:any){setDebuffError(error?.message||'Не удалось изменить дебафф.');}finally{setDebuffBusy(false);}};
   const icon=(name:string,size=28)=>icons[name]?<img className="profile-icon" src={icons[name]} style={{width:size,height:size}} alt=""/>:<span className="profile-icon-fallback">•</span>;
   const getEngine=()=>engine;
@@ -1463,6 +1479,7 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,en
         <LoyaltyProgress totalDays={effects.streakDays} absenceDebuff={absenceDebuff} absenceDays={effects.absenceDays}/>
         {!isProtectedAdmin&&player.debuff_enabled&&<><div className="loyalty-debuff-shade"/><div className="loyalty-debuff-stamp">ДЕБАФФ ВКЛЮЧЕН</div></>}
       </div>
+      {isAdmin&&!isProtectedAdmin&&<div className="admin-debuff-control"><div><strong>Техническая отмена игрового дня</strong><small>{cancelledToday?'Сегодняшний день исключён из расчёта отсутствия и серии посещений':'Отметка снимет один день из расчёта отсутствия, не обнуляя накопленные игровые дни'}</small></div><button type="button" className={cancelledToday?'admin-debuff-toggle active':'admin-debuff-toggle'} disabled={cancelledBusy} aria-pressed={cancelledToday} onClick={toggleCancelledDay}>{cancelledBusy?'СОХРАНЯЮ…':cancelledToday?'СНЯТЬ ОТМЕТКУ':'ДЕНЬ ОТМЕНЁН'}</button>{cancelledError&&<div className="admin-debuff-error">{cancelledError}</div>}</div>}
       {isProtectedAdmin&&<div className="admin-debuff-control"><div><strong>Администратор</strong><small>Дебафф не применяется — аккаунт исключён из условий неактивности</small></div></div>}
       {isAdmin&&playedDays>=3&&!isProtectedAdmin&&<div className="admin-debuff-control">
         <div><strong>Ручное управление дебаффом</strong><small>{player.debuff_enabled? `Активен · −${absenceDebuff.toFixed(2)} к рейтингу` : effects.candidateDebuff>0? `Кандидат · −${effects.candidateDebuff.toFixed(2)} по текущему отсутствию` : 'Пока не попадает под условия'}</small></div>
