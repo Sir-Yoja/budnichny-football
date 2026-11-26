@@ -26,7 +26,10 @@ const localDateKey=()=>{const d=new Date();return `${d.getFullYear()}-${String(d
 const isOwnerPlayer=(player:any)=>String(player?.id)==='7'||['сергеев сергей','сергей сергеев'].includes(String(player?.name||'').trim().toLocaleLowerCase('ru-RU'));
 const isProtectedAdminPlayer=(player:any,badges:any[]=[])=> isOwnerPlayer(player)||badges.some((badge:any)=>String(badge.player_id)===String(player?.id)&&badge.is_admin===true);
 const DEBUFF_START_DATE='2026-11-01';
-const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localDateKey())=>{
+const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localDateKey(),cancelledDates:any[]=[] )=>{
+ const cancelled=new Set((Array.isArray(cancelledDates)?cancelledDates:[]).map((date:any)=>String(date).slice(0,10)).filter((date:string)=>date>=DEBUFF_START_DATE&&date<=today));
+ const cancelledBetween=(from:string,to:string)=>Array.from(cancelled).filter(date=>date>from&&date<=to).length;
+ const effectiveGap=(from:string,to:string)=>Math.max(0,dayDistance(from,to)-cancelledBetween(from,to));
  const dates=Array.from(new Set(rosterRows.filter(row=>row?.game_day_id!==null&&row?.game_day_id!==undefined).map(row=>{
   const day=days.find((item:any)=>String(item.id)===String(row.game_day_id));
   const date=String(day?.game_date||'').slice(0,10);
@@ -41,14 +44,14 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
  const previousDates=dates.filter(date=>date<DEBUFF_START_DATE),activeDates=dates.filter(date=>date>=DEBUFF_START_DATE);
  let streakDays=previousDates.length,lastAttendanceDate=previousDates[previousDates.length-1]||'';
  if(activeDates.length){
-  const firstDate=activeDates[0];if(dayDistance(DEBUFF_START_DATE,firstDate)>=8)streakDays=0;
+  const firstDate=activeDates[0];if(effectiveGap(DEBUFF_START_DATE,firstDate)>=8)streakDays=0;
   lastAttendanceDate='';
-  activeDates.forEach(date=>{if(lastAttendanceDate&&dayDistance(lastAttendanceDate,date)>=8)streakDays=0;streakDays+=1;lastAttendanceDate=date;});
+  activeDates.forEach(date=>{if(lastAttendanceDate&&effectiveGap(lastAttendanceDate,date)>=8)streakDays=0;streakDays+=1;lastAttendanceDate=date;});
  }
  let historicalDebuff=0,previousDate=DEBUFF_START_DATE;
- activeDates.forEach(date=>{const gap=dayDistance(previousDate,date);if(gap>=8)historicalDebuff+=gapPenalty(gap);previousDate=date;});
+ activeDates.forEach(date=>{const gap=effectiveGap(previousDate,date);if(gap>=8)historicalDebuff+=gapPenalty(gap);previousDate=date;});
  const absenceAnchor=lastAttendanceDate>=DEBUFF_START_DATE?lastAttendanceDate:DEBUFF_START_DATE;
- const absenceDays=Math.max(0,dayDistance(absenceAnchor,today));
+ const absenceDays=Math.max(0,effectiveGap(absenceAnchor,today));
  const candidateDebuff=dates.length>0&&absenceDays>=8?Number((Math.floor(absenceDays/8)*0.08).toFixed(2)):0;
  const totalDebuff=Number((historicalDebuff+candidateDebuff).toFixed(2));
  return {totalDays:dates.length,streakDays,absenceDays,lastAttendanceDate,loyaltyBonus:Number((Math.floor(streakDays/10)*0.05).toFixed(2)),candidateDebuff,totalDebuff};
@@ -141,7 +144,7 @@ export default function App(){
           continue;
         }
         if(!player.debuff_enabled)continue;
-        const effects=getAttendanceEffects(attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),state?.days||w.days||[],state?.games||w.games||[]);
+        const effects=getAttendanceEffects(attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),state?.days||w.days||[],state?.games||w.games||[],undefined,player.cancelled_absence_dates);
         // An active debuff is automatically cleared as soon as a new attended game day is recorded.
         // A player can only have been manually debuffed after reaching the absence threshold,
         // so a fresh attendance resets absenceDays to zero.
@@ -595,7 +598,7 @@ export default function App(){
     const w=getEngine();if(!w?.sb)throw new Error('Нет подключения к базе данных.');
     const player=players.find((item:any)=>String(item.id)===String(playerId));if(!player)throw new Error('Игрок не найден.');
     if(isProtectedAdminPlayer(player,playerAccountBadges))throw new Error('Администратор полностью исключён из системы дебаффов.');
-    const effects=getAttendanceEffects(dayPlayers.filter((row:any)=>String(row.player_id)===String(playerId)),days,games);
+    const effects=getAttendanceEffects(dayPlayers.filter((row:any)=>String(row.player_id)===String(playerId)),days,games,undefined,player.cancelled_absence_dates);
     const nextAmount=enabled?effects.totalDebuff:0;
     if(enabled&&nextAmount<=0)throw new Error('Игрок пока не попадает под условия дебаффа.');
     const result=await w.sb.from('players').update({debuff_enabled:enabled,debuff_amount:nextAmount}).eq('id',playerId).select().single();
@@ -637,7 +640,7 @@ export default function App(){
     const entries=dayPlayers.filter((x:any)=>String(x.player_id)===String(p.id));
     // Count distinct played dates, not match count or duplicate stat rows.
     const playedDays=new Set(entries.map((x:any)=>String(x.game_day_id))).size;
-    const effects=getAttendanceEffects(dayPlayers.filter((x:any)=>String(x.player_id)===String(p.id)),days,games);
+    const effects=getAttendanceEffects(dayPlayers.filter((x:any)=>String(x.player_id)===String(p.id)),days,games,undefined,p.cancelled_absence_dates);
     const baseRating=Number(totals?.rating),base=Number.isFinite(baseRating)?baseRating:5;
     const protectedAdmin=isProtectedAdminPlayer(p,playerAccountBadges);
     const absenceDebuff=!protectedAdmin&&p.debuff_enabled?Number(p.debuff_amount)||effects.totalDebuff:0;
@@ -1450,7 +1453,7 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,en
     const rawRating=Number(getEngine()?.dayRatingForEntry?.(x)); const rating=Number.isFinite(rawRating)?rawRating:(player.is_goalkeeper?5.5:5);
     return {x,d,t,r,rating};
   }).sort((a,b)=>(b.d?.game_date||'').localeCompare(a.d?.game_date||''));
-  const savedOverall=Number(getEngine()?.playerTotals?.(player)?.rating); const baseOverall=Number.isFinite(savedOverall)?savedOverall:(history.length?history.reduce((s,x)=>s+x.rating,0)/history.length:(player.is_goalkeeper?5.5:5)); const effects=getAttendanceEffects(dayPlayers.filter((x:any)=>String(x.player_id)===String(player.id)),days,games); const absenceDebuff=!isProtectedAdmin&&player.debuff_enabled?Number(player.debuff_amount)||effects.totalDebuff:0; const adjustedOverall=baseOverall+effects.loyaltyBonus-absenceDebuff; const overall=Number((isOwnerPlayer(player)?Math.max(7,adjustedOverall):adjustedOverall).toFixed(2));
+  const savedOverall=Number(getEngine()?.playerTotals?.(player)?.rating); const baseOverall=Number.isFinite(savedOverall)?savedOverall:(history.length?history.reduce((s,x)=>s+x.rating,0)/history.length:(player.is_goalkeeper?5.5:5)); const effects=getAttendanceEffects(dayPlayers.filter((x:any)=>String(x.player_id)===String(player.id)),days,games,undefined,player.cancelled_absence_dates); const absenceDebuff=!isProtectedAdmin&&player.debuff_enabled?Number(player.debuff_amount)||effects.totalDebuff:0; const adjustedOverall=baseOverall+effects.loyaltyBonus-absenceDebuff; const overall=Number((isOwnerPlayer(player)?Math.max(7,adjustedOverall):adjustedOverall).toFixed(2));
   return <div className="modal-backdrop profile-backdrop">
     <div className="modal-card profile-card">
       <button className="modal-x" onClick={onClose} aria-label="Закрыть"><X/></button>
