@@ -148,7 +148,7 @@ export default function App(){
         // An active debuff is automatically cleared as soon as a new attended game day is recorded.
         // A player can only have been manually debuffed after reaching the absence threshold,
         // so a fresh attendance resets absenceDays to zero.
-        if(effects.lastAttendanceDate&&effects.absenceDays===0){
+        if(effects.lastAttendanceDate===localDateKey()){
           const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id).eq('debuff_enabled',true);
           if(!cleared?.error){
             player.debuff_enabled=false;player.debuff_amount=0;
