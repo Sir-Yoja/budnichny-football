@@ -48,12 +48,12 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
   lastAttendanceDate='';
   activeDates.forEach(date=>{if(lastAttendanceDate&&effectiveGap(lastAttendanceDate,date)>=8)streakDays=0;streakDays+=1;lastAttendanceDate=date;});
  }
- let historicalDebuff=0,previousDate=DEBUFF_START_DATE;
- activeDates.forEach(date=>{const gap=effectiveGap(previousDate,date);if(gap>=8)historicalDebuff+=gapPenalty(gap);previousDate=date;});
  const absenceAnchor=lastAttendanceDate>=DEBUFF_START_DATE?lastAttendanceDate:DEBUFF_START_DATE;
  const absenceDays=Math.max(0,effectiveGap(absenceAnchor,today));
+ // Debuff reflects only the current uninterrupted absence period.
+ // A recorded attendance resets it; previous absence periods are not accumulated.
  const candidateDebuff=dates.length>0&&absenceDays>=8?Number((Math.floor(absenceDays/8)*0.08).toFixed(2)):0;
- const totalDebuff=Number((historicalDebuff+candidateDebuff).toFixed(2));
+ const totalDebuff=candidateDebuff;
  return {totalDays:dates.length,streakDays,absenceDays,lastAttendanceDate,loyaltyBonus:Number((Math.floor(streakDays/10)*0.05).toFixed(2)),candidateDebuff,totalDebuff};
 };
 const adminTeamName=(team:any)=>{const colors:Record<string,string>={'Пунктуальные':'Белые','Сообразительные':'Тёмные','Красивые':'Красные','Стильные':'Жёлтые'};const name=team?.name||'Команда';return colors[name]?`${name} (${colors[name]})`:name;};
@@ -145,10 +145,9 @@ export default function App(){
         }
         if(!player.debuff_enabled)continue;
         const effects=getAttendanceEffects(attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),state?.days||w.days||[],state?.games||w.games||[],undefined,player.cancelled_absence_dates);
-        // An active debuff is automatically cleared as soon as a new attended game day is recorded.
-        // A player can only have been manually debuffed after reaching the absence threshold,
-        // so a fresh attendance resets absenceDays to zero.
-        if(effects.lastAttendanceDate===localDateKey()){
+        // An active debuff is cleared as soon as attendance resets the current absence period.
+        // Check the threshold rather than today's date: refresh may happen days after the game.
+        if(effects.candidateDebuff<=0){
           const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id).eq('debuff_enabled',true);
           if(!cleared?.error){
             player.debuff_enabled=false;player.debuff_amount=0;
@@ -775,7 +774,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,dayP
       <span className="rating-col-icon"><Icon name="own"/><em>Автогол</em></span>
       <span className="rating-col-icon"><Icon name="rating"/><em>Рейтинг</em></span>
     </div>
-    {list.map((x,i)=><button className={`rating-row rating-row-11${showRank&&isAdmin&&!x.p.debuff_enabled&&x.s.candidateDebuff>0?' rating-row-debuff-candidate':''}`} key={x.p.id} onClick={()=>onPlayer(x.p.id)}>
+    {list.map((x,i)=><button className={`rating-row rating-row-11${periodFilter==='all'&&showRank&&isAdmin&&!x.p.debuff_enabled&&x.s.candidateDebuff>0?' rating-row-debuff-candidate':''}`} key={x.p.id} onClick={()=>onPlayer(x.p.id)}>
       <span className="rank">{showRank?i+1:'—'}</span>
       <span className="player-name"><strong><span className="player-name-text">{x.p.name}</span>{(()=>{const badge:any=badgesByPlayer.get(String(x.p.id));return <span className="player-account-badges">{badge?.is_admin&&<span className="player-account-alpha-omega" title="Администратор лиги — Альфа и Омега" aria-label="Администратор лиги — Альфа и Омега">ΑΩ</span>}{(badge?.auth_provider==='telegram'||badge?.auth_provider==='email')&&!badge?.is_admin&&<span className="player-account-telegram" title="Пользователь авторизован" aria-label="Пользователь авторизован"><Zap size={14} strokeWidth={3}/></span>}</span>})()}{x.s.loyaltyBonus>0&&<span title={`Баф за непрерывную серию посещений: +${x.s.loyaltyBonus.toFixed(2)}`} aria-label="Баф за лояльность" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#e6b85c',fontSize:14,lineHeight:1,verticalAlign:'middle',textShadow:'0 0 7px rgba(222,164,62,.35)'}}>✦</span>}{x.s.absenceDebuff>0&&<span title={`Дебафф за отсутствие ${x.s.absenceDays} дней: −${x.s.absenceDebuff.toFixed(2)}`} aria-label="Дебафф за отсутствие" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#df8b79',fontSize:12,lineHeight:1,verticalAlign:'middle'}}>▼</span>}</strong><small>{x.p.position||'Игрок'}{x.p.is_goalkeeper?' · Вратарь':''}</small></span>
       <span>{x.p.position||'Игрок'}</span>
@@ -785,7 +784,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,dayP
     {!list.length&&<div className="rating-empty-state">В этой категории пока нет игроков.</div>}
   </div>;
   return <section className="page rating-page">
-    <div className="section-head rating-intro"><div><h2>Рейтинг игроков</h2><p>{periodFilter==='all'?'В основной рейтинг попадают игроки после 3 игровых дней. До этого рейтинг предварительный.':'За выбранный период рейтинг считается как средняя оценка за сыгранные дни; для подтверждения также нужно 3 игровых дня.'}</p></div></div>
+    <div className="section-head rating-intro"><div><h2>Рейтинг игроков</h2><p>{periodFilter==='all'?'В основной рейтинг попадают игроки после 3 игровых дней. До этого рейтинг предварительный.':'За выбранный период все игроки отображаются в едином списке; деления на предварительный и подтверждённый рейтинг нет.'}</p></div></div>
     <div className="rating-period-bar">
       <label className="rating-period-label" htmlFor="rating-period">Период</label>
       <div className="rating-period-select-wrap"><select id="rating-period" className="rating-period-select" value={periodFilter} onChange={e=>setPeriodFilter(e.target.value)}><option value="all">Весь сезон</option><option value="7">Последние 7 дней</option><option value="30">Последние 30 дней</option><option value="custom">Выбрать даты</option></select><span className="rating-period-chevron">⌄</span></div>
