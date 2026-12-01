@@ -1144,6 +1144,7 @@ function CreateGameDayModal({engine,onClose,onSaved}:{engine:any;onClose:()=>voi
   const [date,setDate]=useState(localToday);
   const [time,setTime]=useState('20:00');
   const [place,setPlace]=useState('Царицыно');
+  const [placeOpen,setPlaceOpen]=useState(false);
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
   useEffect(()=>{document.body.style.overflow='hidden';return()=>{document.body.style.overflow='';};},[]);
@@ -1179,7 +1180,16 @@ function CreateGameDayModal({engine,onClose,onSaved}:{engine:any;onClose:()=>voi
       <p className="muted">Создай день отдельно. Команды, матчи и игроки можно добавить позже.</p>
       <label>Дата игрового дня<input type="date" value={date} onChange={e=>setDate(e.target.value)} required/></label>
       <label>Время начала<input type="time" value={time} onChange={e=>setTime(e.target.value)} required/></label>
-      <label>Место<select value={place} onChange={e=>setPlace(e.target.value)} required><option value="Царицыно">Царицыно</option><option value="Металлург">Металлург</option><option value="Братиславская">Братиславская</option><option value="Футзал">Футзал</option></select></label>
+      <label className="place-picker-label">Место
+        <div className="place-picker">
+          <button type="button" className={`place-picker-trigger ${placeOpen?'is-open':''}`} aria-haspopup="listbox" aria-expanded={placeOpen} onClick={()=>setPlaceOpen(v=>!v)}>
+            <span>{place}</span><span className="place-picker-chevron">⌄</span>
+          </button>
+          {placeOpen&&<div className="place-picker-menu" role="listbox" aria-label="Выбери место">
+            {['Царицыно','Металлург','Братиславская','Футзал'].map(option=><button type="button" role="option" aria-selected={place===option} className={`place-picker-option ${place===option?'selected':''}`} key={option} onClick={()=>{setPlace(option);setPlaceOpen(false);}}><span>{option}</span>{place===option&&<span className="place-picker-check">✓</span>}</button>)}
+          </div>}
+        </div>
+      </label>
       {error&&<div className="error" role="alert">{error}</div>}
       <button type="button" className="primary-btn full" onClick={save} disabled={saving||!date||!time||!place}>{saving?'Сохраняем…':'Сохранить игровой день'}</button>
     </div>
@@ -1378,6 +1388,18 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,engine,on
   const setMode=(count:number)=>{const next=teamDraft.slice(0,count);for(let i=next.length;i<count;i++){const presets=[['Пунктуальные','#FFFFFF'],['Сообразительные','#383838'],['Красивые','#E53935'],['Стильные','#FDD835']];const [name,color]=presets[i];next.push({id:-(i+1),game_day_id:dayId,name,color,sort_order:i+1});}const removed=teamDraft.slice(count);const blocked=removed.some(t=>Number(t.id)>0&&(games.some(g=>String(g.game_day_id)===String(dayId)&&(String(g.team_a_id)===String(t.id)||String(g.team_b_id)===String(t.id)))||dayPlayers.some(p=>String(p.game_day_id)===String(dayId)&&String(p.team_id)===String(t.id))));if(blocked){window.alert('Нельзя уменьшить число команд: у удаляемой команды уже есть матчи или игроки. Сначала убери их из состава и матчей.');return;}const removedIds=removed.map(t=>String(t.id));setTeamMode(count);setTeamDraft(next);setGameDraft(prev=>prev.filter(g=>!removedIds.includes(String(g.team_a_id))&&!removedIds.includes(String(g.team_b_id))));setPlayerDraft(prev=>prev.map(x=>removedIds.includes(String(x.teamId))?{...x,teamId:''}:x));};
   const addGame=()=>{if(teamDraft.length<2)return;setGameDraft(prev=>[...prev,{game_day_id:dayId,team_a_id:teamDraft[0].id,team_b_id:teamDraft[1].id,score_a:0,score_b:0,game_order:prev.length+1}]);};
   return <div className="native-editor-backdrop" role="dialog" aria-modal="true">
+    <style>{`
+      .place-picker{position:relative;margin-top:8px}
+      .place-picker-trigger{width:100%;min-height:48px;padding:0 15px;border:1px solid rgba(151,180,194,.2);border-radius:12px;background:#081923;color:#f2f7fa;display:flex;align-items:center;justify-content:space-between;font:600 15px inherit;text-align:left;cursor:pointer;transition:border-color .18s,background .18s}
+      .place-picker-trigger:hover,.place-picker-trigger.is-open{border-color:#00c9ad;background:#0b202b}
+      .place-picker-chevron{color:#91a8b4;font-size:21px;line-height:1;transition:transform .18s}
+      .place-picker-trigger.is-open .place-picker-chevron{transform:rotate(180deg)}
+      .place-picker-menu{position:absolute;z-index:30;top:calc(100% + 7px);left:0;right:0;padding:5px;background:#102631;border:1px solid rgba(151,180,194,.22);border-radius:13px;box-shadow:0 14px 34px rgba(0,0,0,.38);overflow:hidden}
+      .place-picker-option{width:100%;min-height:43px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:#dce7ec;display:flex;align-items:center;justify-content:space-between;text-align:left;font:500 14px inherit;cursor:pointer}
+      .place-picker-option:hover{background:rgba(0,201,173,.1);color:#fff}
+      .place-picker-option.selected{background:rgba(0,201,173,.14);color:#55e3ce}
+      .place-picker-check{font-weight:800}
+    `}</style>
     <div className="native-editor-modal">
       <div className="native-editor-top"><div><div className="eyebrow">АДМИНКА · РЕДАКТИРОВАНИЕ</div><h2>Игровой день {fmtDate(date)}</h2><p>Дата, команды, счёт, состав и статистика. Здесь список игроков загружается напрямую из текущих данных сайта.</p></div><button className="native-editor-close" onClick={onClose} aria-label="Закрыть"><X/></button></div>
       <div className="editor-fields"><label><span>📅 Дата игрового дня</span><input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><label><span>🕐 Время</span><input type="time" value={time} onChange={e=>setTime(e.target.value)}/></label><label><span>🏟 Место</span><select value={place||"Металлург"} onChange={e=>setPlace(e.target.value)}><option value="Металлург">Металлург</option><option value="Царицыно">Царицыно</option><option value="Братиславская">Братиславская</option><option value="Футзал">Футзал</option></select></label></div>
