@@ -54,7 +54,8 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
  // A recorded attendance resets it; previous absence periods are not accumulated.
  const candidateDebuff=dates.length>0&&absenceDays>=8?Number((Math.floor(absenceDays/8)*0.08).toFixed(2)):0;
  const totalDebuff=candidateDebuff;
- return {totalDays:dates.length,streakDays,absenceDays,lastAttendanceDate,loyaltyBonus:Number((Math.floor(streakDays/10)*0.05).toFixed(2)),candidateDebuff,totalDebuff};
+ const currentStreakDays=absenceDays>=8?0:streakDays;
+ return {totalDays:dates.length,streakDays:currentStreakDays,absenceDays,lastAttendanceDate,loyaltyBonus:Number((Math.floor(currentStreakDays/10)*0.05).toFixed(2)),candidateDebuff,totalDebuff};
 };
 const adminTeamName=(team:any)=>{const colors:Record<string,string>={'Пунктуальные':'Белые','Сообразительные':'Тёмные','Красивые':'Красные','Стильные':'Жёлтые'};const name=team?.name||'Команда';return colors[name]?`${name} (${colors[name]})`:name;};
 const isNonNegativeInteger=(value:any)=>value!==''&&value!==null&&value!==undefined&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
