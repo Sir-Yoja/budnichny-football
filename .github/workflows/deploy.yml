@@ -32,6 +32,36 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # legacy.html contains large base64-embedded background images. Move
+      # them to ordinary static files so the HTML stays small and browsers
+      # can cache the images independently.
+      - name: Extract embedded images from legacy page
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+
+          const htmlPath = 'public/legacy.html';
+          let html = fs.readFileSync(htmlPath, 'utf8');
+          const assetDir = 'public/legacy-assets';
+          fs.mkdirSync(assetDir, { recursive: true });
+
+          const extracted = new Map();
+          const pattern = /data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)/g;
+          html = html.replace(pattern, (dataUri, format, encoded) => {
+            if (extracted.has(dataUri)) return extracted.get(dataUri);
+            const extension = format === 'jpeg' ? 'jpg' : format;
+            const filename = `embedded-${extracted.size + 1}.${extension}`;
+            fs.writeFileSync(path.join(assetDir, filename), Buffer.from(encoded, 'base64'));
+            const publicUrl = `./legacy-assets/${filename}`;
+            extracted.set(dataUri, publicUrl);
+            return publicUrl;
+          });
+
+          fs.writeFileSync(htmlPath, html);
+          console.log(`Extracted ${extracted.size} embedded image(s) from legacy.html`);
+          NODE
+
       - name: Build
         run: npm run build
 
