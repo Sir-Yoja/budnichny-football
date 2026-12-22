@@ -7,9 +7,10 @@ import { defineConfig } from "vite";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Keep JS and CSS as separately cacheable assets instead of inlining the
-// complete application into one HTML document.
+// GitHub Pages serves this project from /budnichny-football/, not the domain root.
+// Keep JS and CSS as separately cacheable assets instead of inlining the app.
 export default defineConfig({
+  base: "/budnichny-football/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
