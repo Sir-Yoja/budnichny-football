@@ -663,7 +663,7 @@ export default function App(){
   }).sort((a,b)=>(b.s.rating||0)-(a.s.rating||0)),[players,dayPlayers,games,teams,days,ready]);
 
   return <div className="app" style={legacyBackground ? {backgroundImage: legacyBackground} : undefined}>
-    <iframe ref={frame} onLoad={onLoad} className={dayModal!==null ? "engine editor-visible" : "engine"} title="data-engine" src="legacy.html"/>
+    <iframe ref={frame} onLoad={onLoad} className={dayModal!==null ? "engine editor-visible" : "engine"} title="data-engine" src={`${import.meta.env.BASE_URL}legacy.html`}/>
     <header className={dayModal!==null ? "topbar game-open" : navHiddenOnScroll ? "topbar scroll-hidden" : "topbar"}>
       <div className="brand" onClick={()=>{setTab('home');setMenu(false)}}><span className="brand-ball">⚽</span><div><b>БУДНИЧНЫЙ ФУТБОЛ</b><small>Панель лиги</small></div></div>
       <nav className={menu?'nav open':'nav'}>
