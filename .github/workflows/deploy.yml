@@ -138,7 +138,7 @@ jobs:
             content = target.read_text()
             marker = '# Budnichny Football API catch-all'
             if marker not in content:
-                match = re.search(r'(server_name 159\\.194\\.225\\.204 tvoi-bf\\.ru www\\.tvoi-bf\\.ru;)', content)
+                match = re.search(r'(server_name 159\.194\.225\.204 tvoi-bf\.ru www\.tvoi-bf\.ru;)', content)
                 if not match:
                     raise SystemExit('Could not locate tvoi-bf.ru server_name directive')
                 block = '''
