@@ -202,7 +202,7 @@ export default function App(){
     try{
       const current=(await w.sb?.auth.getSession())?.data?.session||null;
       setSession(current);
-      if(current){const check=await w.sb?.rpc('is_site_admin');const allowed=!check?.error&&check?.data===true;setAdminVerified(allowed);const legacyButton=w.document?.getElementById('heroAdminBtn');legacyButton?.classList.toggle('admin-visible',allowed);}
+      if(current){const check=await apiRequest('/api/auth/admin-status');const allowed=check?.is_admin===true&&check?.verified===true;setAdminVerified(allowed);const legacyButton=w.document?.getElementById('heroAdminBtn');legacyButton?.classList.toggle('admin-visible',allowed);}
       else setAdminVerified(false);
     }catch{setAdminVerified(false)}
     setReady(true);
@@ -343,8 +343,8 @@ export default function App(){
     }
     if(w?.sb && !(w as any).__secureAdminUi){
       const requireAdmin=async()=>{
-        const check=await w.sb.rpc('is_site_admin');
-        if(check.error||check.data!==true)throw new Error('Для этого действия нужна подтверждённая сессия администратора.');
+        const check=await apiRequest('/api/auth/admin-status');
+        if(check?.is_admin!==true||check?.verified!==true)throw new Error('Для этого действия нужна подтверждённая сессия администратора.');
       };
       // Gate legacy iframe entry points as a second UI layer. Supabase RLS remains the security boundary.
       if(w.renderAdmin){
@@ -627,8 +627,8 @@ export default function App(){
     const w=await waitForEngine();
     const result=await w.sb!.functions.invoke('admin-email-code',{body:{action:'verify',code}});
     if(result.error||result.data?.error)throw new Error(result.data?.error||result.error?.message||'Не удалось подтвердить код.');
-    const check=await w.sb!.rpc('is_site_admin');
-    if(check.error||check.data!==true)throw new Error('Код принят, но база не подтвердила права администратора. Обнови страницу и попробуй снова.');
+    const check=await apiRequest('/api/auth/admin-status');
+    if(check?.is_admin!==true||check?.verified!==true)throw new Error('Код принят, но сервер Beget не подтвердил права администратора. Обнови страницу и попробуй снова.');
     setAdminVerified(true);setAdminView(true);setLoginOpen(false);await refresh();
   };
   const logout=async()=>{
