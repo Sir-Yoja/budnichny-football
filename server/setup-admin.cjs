@@ -15,8 +15,8 @@ function ask(q){return new Promise(resolve=>rl.question(q,resolve));}
   if(password.length<12) throw new Error('Password must contain at least 12 characters');
   const salt=crypto.randomBytes(16).toString('hex');
   const hash=crypto.scryptSync(password,salt,64).toString('hex');
-  await db.query(`INSERT INTO public.admin_users(username,password_salt,password_hash)
-   VALUES($1,$2,$3) ON CONFLICT(username) DO UPDATE SET password_salt=EXCLUDED.password_salt,
+  await db.query(`INSERT INTO public.admin_users(email,username,password_salt,password_hash)
+   VALUES($1,$1,$2,$3) ON CONFLICT(username) DO UPDATE SET password_salt=EXCLUDED.password_salt,
    password_hash=EXCLUDED.password_hash,updated_at=now(),password_changed_at=now(),is_active=true`,[username,salt,hash]);
   await db.query('UPDATE public.admin_sessions SET revoked_at=now() WHERE admin_user_id=(SELECT id FROM public.admin_users WHERE username=$1)',[email]);
   console.log('Administrator credentials saved locally for '+username);
