@@ -1210,9 +1210,13 @@ app.patch('/api/admin/players/:id/debuff', requireAuth, requireAdmin, async (req
       cancelled_absence_dates.some(x=>typeof x!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x))))) {
     return res.status(400).json({error:'invalid_debuff_update'});
   }
-  if(req.auth.user_id==='888c101b-d99b-4e8c-8c68-ff0a7e61badd'&&id===-1)
-    return res.status(403).json({error:'protected_admin_player'});
   try{
+    const protectedPlayer=await db.query(`
+      SELECT 1 FROM public.user_profiles
+      WHERE user_id='888c101b-d99b-4e8c-8c68-ff0a7e61badd'::uuid
+        AND linked_player_id=$1
+    `,[id]);
+    if(protectedPlayer.rows.length)return res.status(403).json({error:'protected_admin_player'});
     const result=await db.query(`
       UPDATE public.players SET debuff_enabled=$2,
         debuff_amount=COALESCE($3,debuff_amount),
