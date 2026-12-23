@@ -93,6 +93,65 @@ jobs:
           })().catch(error => { console.error(error); process.exit(1); });
           NODE
 
+      - name: Validate icon assets
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import * as lucide from 'lucide-react';
+
+          const app = fs.readFileSync('src/App.tsx', 'utf8');
+          const importMatch = app.match(/import\\s*\\{([^}]+)\\}\\s*from\\s*['"]lucide-react['"]/s);
+          if (!importMatch) throw new Error('Lucide React is not imported by the application');
+          const imported = importMatch[1].split(',').map((part) => part.trim()).filter(Boolean);
+          for (const part of imported) {
+            const iconName = part.split(/\\s+as\\s+/)[0].trim();
+            const localName = (part.split(/\\s+as\\s+/)[1] || iconName).trim();
+            if (!(iconName in lucide)) throw new Error('Missing Lucide icon export: ' + iconName);
+            if (!app.includes('<' + localName)) throw new Error('Imported Lucide icon is not rendered: ' + localName);
+          }
+
+          const legacy = fs.readFileSync('public/legacy.html', 'utf8');
+          const iconMapMatch = legacy.match(/function\\s+ico\\(name\\)\\s*\\{\\s*const\\s+icons\\s*=\\s*\\{([\\s\\S]*?)\\};\\s*window\\.__leagueIcons=icons/);
+          if (!iconMapMatch) throw new Error('Legacy icon registry was not found');
+          const entries = [...iconMapMatch[1].matchAll(/([A-Za-z][\\w-]*)\\s*:\\s*["']([^"']+)["']/g)];
+          const iconMap = new Map(entries.map((entry) => [entry[1], entry[2]]));
+          const requiredIcons = ['goal','pass','gp','saves','conceded','own','rating','day','team','player','win','draw','loss','stadium','referee'];
+          const missing = requiredIcons.filter((name) => !iconMap.has(name));
+          if (missing.length) throw new Error('Missing legacy icons: ' + missing.join(', '));
+
+          const iconClasses = [...new Set([...legacy.matchAll(/\\.ui-icon-([a-z-]+)/g)].map((match) => match[1]))];
+          const missingClasses = iconClasses.filter((name) => !iconMap.has(name));
+          if (missingClasses.length) throw new Error('Legacy CSS references missing icons: ' + missingClasses.join(', '));
+
+          const iconCalls = [...new Set([...legacy.matchAll(/\\bico\\(\\s*['"`]([^'"`]+)['"`]\\s*\\)/g)].map((match) => match[1]))];
+          const missingCalls = iconCalls.filter((name) => !iconMap.has(name));
+          if (missingCalls.length) throw new Error('Legacy UI requests missing icons: ' + missingCalls.join(', '));
+
+          for (const [name, value] of iconMap) {
+            if (value.startsWith('./legacy-assets/')) {
+              const assetPath = path.resolve('public', value.replace(/^\\.\\//, ''));
+              if (!fs.existsSync(assetPath) || fs.statSync(assetPath).size < 100) {
+                throw new Error('Legacy icon asset is missing or empty: ' + name + ' -> ' + assetPath);
+              }
+            } else if (!/^data:image\\/(png|jpeg|webp|gif);base64,/.test(value)) {
+              throw new Error('Unsupported legacy icon source: ' + name);
+            }
+          }
+
+          const spriteIds = [...new Set([...legacy.matchAll(/<symbol\\b[^>]*\\bid=["']([^"']+)["']/g)].map((match) => match[1]))];
+          const requiredSprites = ['ui-goal','ui-pass','ui-gp','ui-saves','ui-conceded','ui-own','ui-rating'];
+          const missingSprites = requiredSprites.filter((id) => !spriteIds.includes(id));
+          if (missingSprites.length) throw new Error('Missing SVG icon symbols: ' + missingSprites.join(', '));
+
+          console.log('ICON_CHECK_SUMMARY ' + JSON.stringify({
+            lucide_icons: imported.length,
+            legacy_icons: iconMap.size,
+            legacy_css_classes: iconClasses.length,
+            svg_symbols: spriteIds.length
+          }));
+          NODE
+
       - name: Validate server JavaScript
         run: |
           node --check server/index.cjs
