@@ -1036,13 +1036,13 @@ app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (r
     return res.status(400).json({ error: 'invalid_team_payload' });
   }
   if (playerRows.some(p => !validCount(p.player_id) || Number(p.player_id) < 1 ||
-      !validCount(p.team_id) || Number(p.team_id) < 1 ||
+      !Number.isSafeInteger(Number(p.team_id)) || Number(p.team_id) === 0 ||
       ['goals','assists','conceded','own_goals','saves'].some(k => !validCount(p[k] ?? 0)) ||
       (p.goalkeeper !== undefined && typeof p.goalkeeper !== 'boolean'))) {
     return res.status(400).json({ error: 'invalid_daily_player_payload' });
   }
   if (gameRows.some(g => !validCount(g.score_a) || !validCount(g.score_b) ||
-      !validCount(g.game_order) || !validCount(g.team_a_id) || !validCount(g.team_b_id) ||
+      !validCount(g.game_order) || !Number.isSafeInteger(Number(g.team_a_id)) || Number(g.team_a_id) === 0 || !Number.isSafeInteger(Number(g.team_b_id)) || Number(g.team_b_id) === 0 ||
       Number(g.team_a_id) === Number(g.team_b_id))) {
     return res.status(400).json({ error: 'invalid_game_payload' });
   }
