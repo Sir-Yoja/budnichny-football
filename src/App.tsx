@@ -126,11 +126,23 @@ export default function App(){
     catch(e){ console.error(e); }
     try{ if(!w.__leagueIcons) w.renderPlayers?.(); }catch{}
     const state=w.getLeagueState?.();
-    const loadedPlayers=[...(state?.players||w.players||[])];
-    setPlayers(loadedPlayers); setDays([...(state?.days||w.days||[])]); setTeams([...(state?.teams||w.teams||[])]); setGames([...(state?.games||w.games||[])]); setDayPlayers([...(state?.dayPlayers||w.dayPlayers||[])]);
+    let apiLeague:any=null;
+    try{
+      const response=await fetch('/api/league',{credentials:'same-origin',cache:'no-store'});
+      if(response.ok)apiLeague=await response.json();
+    }catch(error){console.warn('API лиги временно недоступен, используем резервный источник:',error);}
+    const loadedPlayers=[...(apiLeague?.players||state?.players||w.players||[])];
+    setPlayers(loadedPlayers);
+    setDays([...(apiLeague?.game_days||state?.days||w.days||[])]);
+    setTeams([...(apiLeague?.teams||state?.teams||w.teams||[])]);
+    setGames([...(apiLeague?.games||state?.games||w.games||[])]);
+    setDayPlayers([...(apiLeague?.game_day_players||state?.dayPlayers||w.dayPlayers||[])]);
     setIcons({...((w.__leagueIcons||{}) as Record<string,string>)});
     let loadedBadges:any[]=[];
-    try{const badgeResult=await w.sb?.rpc('get_player_account_badges');if(!badgeResult?.error){loadedBadges=badgeResult?.data||[];setPlayerAccountBadges(loadedBadges);}else console.warn('Не удалось загрузить отметки аккаунтов игроков:',badgeResult.error);}catch(error){console.warn('Не удалось загрузить отметки аккаунтов игроков:',error);}
+    try{
+      const response=await fetch('/api/player-account-badges',{credentials:'same-origin',cache:'no-store'});
+      if(response.ok){loadedBadges=await response.json();setPlayerAccountBadges(loadedBadges);}
+    }catch(error){console.warn('Не удалось загрузить отметки аккаунтов игроков:',error);}
     try{
       // Use the same canonical roster source as the displayed game-day count.
       const attendanceDays=state?.dayPlayers||w.dayPlayers||[];
