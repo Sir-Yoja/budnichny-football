@@ -264,7 +264,7 @@ app.post('/api/auth/session', async (req, res) => {
     `, [tokenHash,user.id,expiresAt,authSessionId]);
     res.setHeader('Set-Cookie',
       `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS*86400}${COOKIE_SECURE?'; Secure':''}`);
-    const sessionUser = await loadSessionUser(token);
+    const sessionUser = await loadSessionUser(token, getCookie(req, 'bf_admin_session'));
     res.json({ success:true, user:sessionUser && {
       id:sessionUser.user_id,email:sessionUser.email,role:sessionUser.role,
       linked_player_id:sessionUser.linked_player_id,providers:sessionUser.providers
