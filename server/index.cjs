@@ -785,6 +785,94 @@ app.delete('/api/admin/game-day-players/:id', requireAuth, requireAdmin, async (
   }catch(e){console.error('Roster player deletion failed:',e.message);res.status(409).json({error:'roster_player_delete_conflict'});}
 });
 
+app.post('/api/admin/matches', requireAuth, requireAdmin, async (req,res)=>{
+  const {match_date,match_time,place,team_a_name,team_b_name,score_a=0,score_b=0,notes}=req.body||{};
+  if(typeof match_date!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(match_date)||
+    typeof team_a_name!=='string'||!team_a_name.trim()||typeof team_b_name!=='string'||!team_b_name.trim()||
+    !Number.isSafeInteger(Number(score_a))||Number(score_a)<0||!Number.isSafeInteger(Number(score_b))||Number(score_b)<0||
+    [match_time,place,notes].some(x=>x!=null&&typeof x!=='string'))return res.status(400).json({error:'invalid_match'});
+  try{
+    const r=await db.query(`INSERT INTO public.matches
+      (match_date,match_time,place,team_a_name,team_b_name,score_a,score_b,notes)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+      RETURNING id,match_date,match_time,place,team_a_name,team_b_name,score_a,score_b,notes,created_at`,
+      [match_date,match_time||null,place||null,team_a_name.trim(),team_b_name.trim(),Number(score_a),Number(score_b),notes||null]);
+    res.status(201).json(r.rows[0]);
+  }catch(e){console.error('Match creation failed:',e.message);res.status(500).json({error:'match_creation_failed'});}
+});
+
+app.patch('/api/admin/matches/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id),p=req.body||{};
+  if(!Number.isSafeInteger(id)||id<1||
+    (p.match_date!==undefined&&(typeof p.match_date!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(p.match_date)))||
+    ['match_time','place','team_a_name','team_b_name','notes'].some(k=>p[k]!==undefined&&p[k]!==null&&typeof p[k]!=='string')||
+    ['score_a','score_b'].some(k=>p[k]!==undefined&&(!Number.isSafeInteger(Number(p[k]))||Number(p[k])<0)))return res.status(400).json({error:'invalid_match_update'});
+  try{
+    const r=await db.query(`UPDATE public.matches SET
+      match_date=COALESCE($2,match_date),
+      match_time=CASE WHEN $3::boolean THEN $4 ELSE match_time END,
+      place=CASE WHEN $5::boolean THEN $6 ELSE place END,
+      team_a_name=COALESCE($7,team_a_name),team_b_name=COALESCE($8,team_b_name),
+      score_a=COALESCE($9,score_a),score_b=COALESCE($10,score_b),
+      notes=CASE WHEN $11::boolean THEN $12 ELSE notes END
+      WHERE id=$1 RETURNING id,match_date,match_time,place,team_a_name,team_b_name,score_a,score_b,notes,created_at`,
+      [id,p.match_date??null,p.match_time!==undefined,p.match_time??null,p.place!==undefined,p.place??null,
+       p.team_a_name?.trim()??null,p.team_b_name?.trim()??null,p.score_a===undefined?null:Number(p.score_a),
+       p.score_b===undefined?null:Number(p.score_b),p.notes!==undefined,p.notes??null]);
+    if(!r.rows.length)return res.status(404).json({error:'match_not_found'});
+    res.json(r.rows[0]);
+  }catch(e){console.error('Match update failed:',e.message);res.status(500).json({error:'match_update_failed'});}
+});
+
+app.delete('/api/admin/matches/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_match_id'});
+  try{const r=await db.query('DELETE FROM public.matches WHERE id=$1 RETURNING id',[id]);if(!r.rows.length)return res.status(404).json({error:'match_not_found'});res.json({success:true,id:r.rows[0].id});}
+  catch(e){console.error('Match deletion failed:',e.message);res.status(409).json({error:'match_delete_conflict'});}
+});
+
+app.post('/api/admin/match-players', requireAuth, requireAdmin, async (req,res)=>{
+  const p=req.body||{};
+  const {match_id,player_id,team,goals=0,assists=0,rating=0,minutes=0,yellow_cards=0,red_cards=0,is_mvp=false}=p;
+  const ints=[match_id,player_id,goals,assists,minutes,yellow_cards,red_cards].map(Number);
+  if(ints.some(x=>!Number.isSafeInteger(x)||x<0)||ints[0]<1||ints[1]<1||
+    (team!=null&&typeof team!=='string')||!Number.isFinite(Number(rating))||typeof is_mvp!=='boolean')return res.status(400).json({error:'invalid_match_player'});
+  try{
+    const r=await db.query(`INSERT INTO public.match_players
+      (match_id,player_id,team,goals,assists,rating,minutes,yellow_cards,red_cards,is_mvp)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      RETURNING id,match_id,player_id,team,goals,assists,rating,minutes,yellow_cards,red_cards,is_mvp,created_at`,
+      [Number(match_id),Number(player_id),team||null,Number(goals),Number(assists),Number(rating),Number(minutes),Number(yellow_cards),Number(red_cards),is_mvp]);
+    res.status(201).json(r.rows[0]);
+  }catch(e){console.error('Match player creation failed:',e.message);res.status(409).json({error:'match_player_creation_failed'});}
+});
+
+app.patch('/api/admin/match-players/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id),p=req.body||{};
+  const fields=['goals','assists','minutes','yellow_cards','red_cards'];
+  if(!Number.isSafeInteger(id)||id<1||fields.some(k=>p[k]!==undefined&&(!Number.isSafeInteger(Number(p[k]))||Number(p[k])<0))||
+    (p.rating!==undefined&&!Number.isFinite(Number(p.rating)))||(p.team!==undefined&&p.team!==null&&typeof p.team!=='string')||
+    (p.is_mvp!==undefined&&typeof p.is_mvp!=='boolean'))return res.status(400).json({error:'invalid_match_player_update'});
+  try{
+    const r=await db.query(`UPDATE public.match_players SET
+      team=CASE WHEN $2::boolean THEN $3 ELSE team END,
+      goals=COALESCE($4,goals),assists=COALESCE($5,assists),rating=COALESCE($6,rating),
+      minutes=COALESCE($7,minutes),yellow_cards=COALESCE($8,yellow_cards),
+      red_cards=COALESCE($9,red_cards),is_mvp=COALESCE($10,is_mvp)
+      WHERE id=$1 RETURNING id,match_id,player_id,team,goals,assists,rating,minutes,yellow_cards,red_cards,is_mvp,created_at`,
+      [id,p.team!==undefined,p.team??null,p.goals===undefined?null:Number(p.goals),p.assists===undefined?null:Number(p.assists),
+       p.rating===undefined?null:Number(p.rating),p.minutes===undefined?null:Number(p.minutes),
+       p.yellow_cards===undefined?null:Number(p.yellow_cards),p.red_cards===undefined?null:Number(p.red_cards),p.is_mvp??null]);
+    if(!r.rows.length)return res.status(404).json({error:'match_player_not_found'});
+    res.json(r.rows[0]);
+  }catch(e){console.error('Match player update failed:',e.message);res.status(500).json({error:'match_player_update_failed'});}
+});
+
+app.delete('/api/admin/match-players/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_match_player_id'});
+  try{const r=await db.query('DELETE FROM public.match_players WHERE id=$1 RETURNING id',[id]);if(!r.rows.length)return res.status(404).json({error:'match_player_not_found'});res.json({success:true,id:r.rows[0].id});}
+  catch(e){console.error('Match player deletion failed:',e.message);res.status(409).json({error:'match_player_delete_conflict'});}
+});
+
 app.get('/api/account', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
