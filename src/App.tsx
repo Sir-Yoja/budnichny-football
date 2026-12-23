@@ -610,6 +610,17 @@ export default function App(){
     return ()=>{ doc.getElementById(id)?.remove(); document.body.style.overflow=''; };
   },[dayModal]);
 
+  // Retained for player-account email/social sign-in during the staged migration.
+  const waitForEngine=async(timeoutMs=10000)=>{
+    const started=Date.now();
+    while(Date.now()-started<timeoutMs){
+      const w=getEngine();
+      if(w?.sb?.auth) return w;
+      await new Promise(r=>setTimeout(r,150));
+    }
+    throw new Error('Модуль авторизации ещё не загрузился. Обновите страницу и попробуйте снова.');
+  };
+
   const login=async(email:string,password:string)=>{
     const cleanEmail=email.trim();
     if(!cleanEmail || !password) throw new Error('Введите email и пароль.');
