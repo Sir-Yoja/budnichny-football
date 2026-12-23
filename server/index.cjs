@@ -196,6 +196,45 @@ app.get('/api/health', async (req, res) => {
 });
 
 // Проверка собственной серверной сессии
+app.post('/api/auth/session', async (req, res) => {
+  const accessToken = req.body?.access_token;
+  if (typeof accessToken !== 'string' || accessToken.length < 20 || accessToken.length > 8192) {
+    return res.status(400).json({ error: 'invalid_access_token' });
+  }
+  const supabaseUrl = (process.env.SUPABASE_URL || 'https://hucunqgqsspwjcvozzll.supabase.co').replace(/\/$/, '');
+  const supabaseKey = process.env.SUPABASE_ANON_KEY;
+  if (!supabaseKey) return res.status(503).json({ error: 'supabase_auth_bridge_not_configured' });
+  try {
+    const verified = await fetch(supabaseUrl + '/auth/v1/user', {
+      headers: { apikey: supabaseKey, Authorization: 'Bearer ' + accessToken }
+    });
+    if (!verified.ok) return res.status(401).json({ error: 'supabase_session_invalid' });
+    const user = await verified.json();
+    if (!user?.id) return res.status(401).json({ error: 'supabase_session_invalid' });
+    const token = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashToken(token);
+    const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000);
+    const oldToken = getCookie(req, COOKIE_NAME);
+    if (oldToken) {
+      await db.query('UPDATE public.app_sessions SET revoked_at=NOW() WHERE token_hash=$1 AND revoked_at IS NULL', [hashToken(oldToken)]);
+    }
+    await db.query(`
+      INSERT INTO public.app_sessions (token_hash,user_id,expires_at)
+      VALUES ($1,$2,$3)
+    `, [tokenHash,user.id,expiresAt]);
+    res.setHeader('Set-Cookie',
+      `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS*86400}${COOKIE_SECURE?'; Secure':''}`);
+    const sessionUser = await loadSessionUser(token);
+    res.json({ success:true, user:sessionUser && {
+      id:sessionUser.user_id,email:sessionUser.email,role:sessionUser.role,
+      linked_player_id:sessionUser.linked_player_id,providers:sessionUser.providers
+    }});
+  } catch (error) {
+    console.error('Application session creation failed:', error.message);
+    res.status(500).json({ error: 'application_session_creation_failed' });
+  }
+});
+
 app.get('/api/auth/session', async (req, res) => {
   try {
     const token = getCookie(req, COOKIE_NAME);
