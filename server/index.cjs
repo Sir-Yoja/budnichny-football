@@ -343,6 +343,166 @@ app.post('/api/account/link-requests', requireAuth, async (req, res) => {
   }
 });
 
+
+app.get('/api/account/stats', requireAuth, async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT id, game_id, game_day_id, player_id, team_id, status,
+             moderation_note, reported_score_a, reported_score_b,
+             player_comment, goals, assists, own_goals, saves, conceded,
+             goalkeeper, created_at
+      FROM public.game_player_stat_submissions
+      WHERE submitted_by = $1
+      ORDER BY created_at DESC
+      LIMIT 30
+    `, [req.auth.user_id]);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Participant stats loading failed:', error.message);
+    res.status(500).json({ error: 'participant_stats_loading_failed' });
+  }
+});
+
+function validNonNegativeInteger(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+app.post('/api/account/stats', requireAuth, async (req, res) => {
+  const p = req.body || {};
+  const numeric = ['game_id','game_day_id','player_id','team_id','goals','assists','own_goals','saves','conceded','reported_score_a','reported_score_b'];
+  if (numeric.some(key => !validNonNegativeInteger(p[key])) ||
+      !Number.isSafeInteger(p.game_id) || p.game_id <= 0 ||
+      !Number.isSafeInteger(p.game_day_id) || p.game_day_id <= 0 ||
+      !Number.isSafeInteger(p.player_id) || p.player_id <= 0 ||
+      !Number.isSafeInteger(p.team_id) || p.team_id <= 0 ||
+      typeof p.goalkeeper !== 'boolean' ||
+      (p.player_comment != null && (typeof p.player_comment !== 'string' || p.player_comment.length > 1000))) {
+    return res.status(400).json({ error: 'invalid_stat_payload' });
+  }
+
+  if (req.auth.role !== 'participant' ||
+      String(req.auth.linked_player_id) !== String(p.player_id)) {
+    return res.status(403).json({ error: 'participant_link_required' });
+  }
+
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+
+    const game = await client.query(`
+      SELECT id, game_day_id, team_a_id, team_b_id
+      FROM public.games WHERE id = $1 FOR SHARE
+    `, [p.game_id]);
+    const g = game.rows[0];
+    if (!g || String(g.game_day_id) !== String(p.game_day_id) ||
+        (String(g.team_a_id) !== String(p.team_id) && String(g.team_b_id) !== String(p.team_id))) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'game_team_mismatch' });
+    }
+
+    const roster = await client.query(`
+      SELECT 1 FROM public.game_day_players
+      WHERE game_day_id = $1 AND player_id = $2 AND team_id = $3
+      LIMIT 1
+    `, [p.game_day_id, p.player_id, p.team_id]);
+    if (!roster.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'player_not_in_game_roster' });
+    }
+
+    const existing = await client.query(`
+      SELECT id, submitted_by, status FROM public.game_player_stats
+      WHERE game_id = $1 AND player_id = $2
+      FOR UPDATE
+    `, [p.game_id, p.player_id]);
+    if (existing.rows.length) {
+      const old = existing.rows[0];
+      if (String(old.submitted_by) !== String(req.auth.user_id) || old.status !== 'needs_correction') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'submission_already_exists' });
+      }
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'use_resubmission_endpoint', stat_id: old.id });
+    }
+
+    const inserted = await client.query(`
+      INSERT INTO public.game_player_stats
+        (game_id, game_day_id, player_id, team_id, goals, assists, own_goals,
+         saves, conceded, goalkeeper, reported_score_a, reported_score_b,
+         player_comment, submitted_by, status, moderation_note)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'pending',NULL)
+      RETURNING id, game_id, game_day_id, player_id, team_id, status, created_at
+    `, [p.game_id,p.game_day_id,p.player_id,p.team_id,p.goals,p.assists,p.own_goals,
+         p.saves,p.conceded,p.goalkeeper,p.reported_score_a,p.reported_score_b,
+         p.player_comment || null,req.auth.user_id]);
+
+    await client.query('COMMIT');
+    res.status(201).json(inserted.rows[0]);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Participant stat submission failed:', error.message);
+    res.status(500).json({ error: 'participant_stat_submission_failed' });
+  } finally {
+    client.release();
+  }
+});
+
+app.patch('/api/account/stats/:id', requireAuth, async (req, res) => {
+  const statId = Number(req.params.id);
+  const p = req.body || {};
+  const numeric = ['game_id','goals','assists','own_goals','saves','conceded','reported_score_a','reported_score_b'];
+  if (!Number.isSafeInteger(statId) || statId <= 0 ||
+      numeric.some(key => !validNonNegativeInteger(p[key])) ||
+      !Number.isSafeInteger(p.game_id) || p.game_id <= 0 ||
+      typeof p.goalkeeper !== 'boolean' ||
+      (p.player_comment != null && (typeof p.player_comment !== 'string' || p.player_comment.length > 1000))) {
+    return res.status(400).json({ error: 'invalid_stat_payload' });
+  }
+
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const oldResult = await client.query(
+      'SELECT * FROM public.game_player_stats WHERE id = $1 FOR UPDATE',
+      [statId]
+    );
+    const old = oldResult.rows[0];
+    if (!old || String(old.submitted_by) !== String(req.auth.user_id) ||
+        old.status !== 'needs_correction') {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'stat_not_eligible_for_resubmission' });
+    }
+    if (String(old.game_id) !== String(p.game_id) ||
+        req.auth.role !== 'participant' ||
+        String(req.auth.linked_player_id) !== String(old.player_id)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'stat_resubmission_not_allowed' });
+    }
+    if (p.reported_score_a < 0 || p.reported_score_b < 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'valid_match_score_required' });
+    }
+    const updated = await client.query(`
+      UPDATE public.game_player_stats
+      SET goals=$2, assists=$3, own_goals=$4, saves=$5, conceded=$6,
+          goalkeeper=$7, reported_score_a=$8, reported_score_b=$9,
+          player_comment=$10, status='pending', moderation_note=NULL
+      WHERE id=$1
+      RETURNING id, game_id, game_day_id, player_id, team_id, status, created_at
+    `, [statId,p.goals,p.assists,p.own_goals,p.saves,p.conceded,p.goalkeeper,
+         p.reported_score_a,p.reported_score_b,p.player_comment || null]);
+    await client.query('COMMIT');
+    res.json(updated.rows[0]);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Participant stat resubmission failed:', error.message);
+    res.status(500).json({ error: 'participant_stat_resubmission_failed' });
+  } finally {
+    client.release();
+  }
+});
+
 app.get('/api/account/link-requests', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
