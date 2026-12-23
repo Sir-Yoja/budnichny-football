@@ -676,6 +676,19 @@ app.patch('/api/admin/game-days/:id', requireAuth, requireAdmin, async (req, res
   }
 });
 
+app.patch('/api/admin/game-days/:id/image', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);const {image_path}=req.body||{};
+  if(!Number.isSafeInteger(id)||id<1||typeof image_path!=='string'||!image_path.trim()||image_path.length>255||
+    image_path.includes('..')||image_path.includes('/')||image_path.includes('\\'))return res.status(400).json({error:'invalid_game_day_image'});
+  const imageUrl='/uploads/'+encodeURIComponent(image_path);
+  try{
+    const r=await db.query(`UPDATE public.game_days SET image_path=$2,image_url=$3
+      WHERE id=$1 RETURNING id,image_url,image_path`,[id,image_path,imageUrl]);
+    if(!r.rows.length)return res.status(404).json({error:'game_day_not_found'});
+    res.json(r.rows[0]);
+  }catch(e){console.error('Game day image update failed:',e.message);res.status(500).json({error:'game_day_image_update_failed'});}
+});
+
 app.post('/api/admin/teams', requireAuth, requireAdmin, async (req, res) => {
   const { game_day_id, name, color, sort_order = 0 } = req.body || {};
   if (!Number.isSafeInteger(Number(game_day_id)) || Number(game_day_id) <= 0 ||
