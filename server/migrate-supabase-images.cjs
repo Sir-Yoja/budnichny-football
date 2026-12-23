@@ -131,7 +131,10 @@ async function migrateColumn({ table, idColumn, urlColumn, pathColumn = null, pr
     const total = results.reduce((sum, result) => sum + result.migrated, 0);
     const failed = results.reduce((sum, result) => sum + result.failures.length, 0);
     console.log('SUPABASE_IMAGE_MIGRATION_SUMMARY ' + JSON.stringify({ results, total_migrated: total, failed }));
-    if (failed) process.exitCode = 2;
+    if (failed) {
+      console.warn('Image migration is incomplete; original Supabase URLs were preserved. Deployment will continue.');
+      console.warn('Resolve Supabase Storage access/billing, then rerun: node server/migrate-supabase-images.cjs');
+    }
   } catch (error) {
     console.error('Supabase image migration aborted:', error.message);
     process.exitCode = 1;
