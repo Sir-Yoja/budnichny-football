@@ -628,14 +628,16 @@ export default function App(){
     if(!result?.success||!result?.user?.id)throw new Error('Не удалось создать локальную сессию администратора.');
     setSession({user:result.user});
     setAdminVerified(false);
-    await Promise.resolve();
     setAdminSection('overview');
+    return result;
   };
   const verifyAdminCode=async(code:string)=>{
-    await apiPost('/api/admin-auth/verify',{code});
+    const result=await apiPost('/api/admin-auth/verify',{code});
     const check=await apiRequest('/api/auth/admin-status');
-    if(check?.is_admin!==true||check?.verified!==true)throw new Error('Код принят, но сервер Beget не подтвердил права администратора. Обнови страницу и попробуй снова.');
-    setAdminVerified(true);setAdminView(true);setLoginOpen(false);await refresh();
+    if(check?.is_admin!==true||check?.verified!==true)throw new Error('Код принят, но сервер Beget не подтвердил права администратора.');
+    if(result?.backup_codes?.length){setAdminVerified(true);setAdminView(true);await refresh();}
+    else {setAdminVerified(true);setAdminView(true);setLoginOpen(false);await refresh();}
+    return result?.backup_codes||[];
   };
   const logout=async()=>{
     try{await fetch('/api/admin-auth/logout',{method:'POST',credentials:'same-origin'});}catch{}
@@ -1463,23 +1465,38 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,en
   </div>;
 }
 
-function LoginModal({onClose,onLogin,onVerify}:{onClose:()=>void;onLogin:(e:string,p:string)=>Promise<void>;onVerify:(code:string)=>Promise<void>}){
-  const[e,setE]=useState(''),[p,setP]=useState(''),[code,setCode]=useState(''),[stage,setStage]=useState<'password'|'code'>('password'),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
-  const submit=async()=>{if(busy)return;setErr('');setBusy(true);try{await onLogin(e,p);setStage('code')}catch(x:any){setErr(x?.message||'Не удалось войти в админку.')}finally{setBusy(false)}};
-  const verify=async()=>{if(busy)return;setErr('');setBusy(true);try{await onVerify(code)}catch(x:any){setErr(x?.message||'Не удалось подтвердить код.')}finally{setBusy(false)}};
-  return <div className="modal-backdrop" onMouseDown={x=>{if(x.target===x.currentTarget)onClose()}}><div className="modal-card small">
-    <button className="modal-x" onClick={onClose}><X/></button><div className="modal-icon"><Shield/></div><div className="eyebrow">АДМИНИСТРАТОР</div><h2>{stage==='password'?'Вход в панель':'Подтверждение входа'}</h2>
+function LoginModal({onClose,onLogin,onVerify}:{onClose:()=>void;onLogin:(e:string,p:string)=>Promise<any>;onVerify:(code:string)=>Promise<string[]>}){
+  const[e,setE]=useState(''),[p,setP]=useState(''),[code,setCode]=useState(''),[stage,setStage]=useState<'password'|'setup'|'totp'|'backup'>('password'),[secret,setSecret]=useState(''),[backup,setBackup]=useState<string[]>([]),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
+  const submit=async()=>{if(busy)return;setErr('');setBusy(true);try{const r=await onLogin(e,p);setSecret(r.secret||'');setStage(r.stage==='setup'?'setup':'totp');}catch(x:any){setErr(x?.message||'Не удалось войти в админку.')}finally{setBusy(false)}};
+  const verify=async()=>{if(busy)return;setErr('');setBusy(true);try{const codes=await onVerify(code);if(codes.length){setBackup(codes);setStage('backup')}else{onClose()}}catch(x:any){setErr(x?.message||'Не удалось подтвердить код.')}finally{setBusy(false)}};
+  const copySecret=()=>{void navigator.clipboard?.writeText(secret)};
+  return <div className="modal-backdrop" onMouseDown={x=>{if(x.target===x.currentTarget&&stage!=='backup')onClose()}}><div className="modal-card small">
+    {stage!=='backup'&&<button className="modal-x" onClick={onClose}><X/></button>}<div className="modal-icon"><Shield/></div><div className="eyebrow">АДМИНИСТРАТОР</div>
+    <h2>{stage==='password'?'Вход в панель':stage==='setup'?'Подключение Яндекс ID':stage==='totp'?'Подтверждение входа':'Резервные коды'}</h2>
     {stage==='password'?<form onSubmit={x=>{x.preventDefault();submit()}}>
       <label>Email<input value={e} onChange={x=>setE(x.target.value)} type="email" autoComplete="username" autoFocus placeholder="Email администратора"/></label>
       <label>Пароль<input value={p} onChange={x=>setP(x.target.value)} type="password" autoComplete="current-password" placeholder="Введите пароль"/></label>
       {err&&<div className="error">{err}</div>}
-      <button className="primary-btn full" type="submit" disabled={busy}>{busy?'Выполняю вход…':'Продолжить'}</button>
-    </form>:<form onSubmit={x=>{x.preventDefault();verify()}}>
-      <p>Отправила шестизначный код на Email администратора. Он действует 5 минут.</p>
-      <label>Код подтверждения<input value={code} onChange={x=>setCode(x.target.value.replace(/\D/g,'').slice(0,6))} inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="000000" maxLength={6}/></label>
+      <button className="primary-btn full" type="submit" disabled={busy}>{busy?'Проверяю…':'Продолжить'}</button>
+    </form>:stage==='setup'?<form onSubmit={x=>{x.preventDefault();verify()}}>
+      <p>Открой Яндекс ID → Ключ → добавление стороннего сервиса. Введи название «Будничный футбол» и этот секретный ключ:</p>
+      <div style={{padding:'12px',borderRadius:10,background:'rgba(127,127,127,.12)',wordBreak:'break-all',fontWeight:700,letterSpacing:1}}>{secret}</div>
+      <button type="button" className="secondary-btn full" onClick={copySecret}>Скопировать секрет</button>
+      <p>Введи шестизначный код, который покажет приложение. Код меняется каждые 30 секунд.</p>
+      <label>Код из Яндекс ID<input value={code} onChange={x=>setCode(x.target.value.replace(/\D/g,'').slice(0,6))} inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="000000" maxLength={6}/></label>
+      {err&&<div className="error">{err}</div>}
+      <button className="primary-btn full" type="submit" disabled={busy||(stage==='setup'?code.length!==6:!(code.length===6||code.length===10))}>{busy?'Проверяю…':'Подключить аутентификатор'}</button>
+    </form>:stage==='totp'?<form onSubmit={x=>{x.preventDefault();verify()}}>
+      <p>Открой Яндекс ID → Ключ и введи текущий шестизначный код для «Будничный футбол».</p>
+      <label>Код из приложения или резервный код<input value={code} onChange={x=>setCode(x.target.value.replace(/\D/g,'').slice(0,6))} inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="000000" maxLength={6}/></label>
       {err&&<div className="error">{err}</div>}
       <button className="primary-btn full" type="submit" disabled={busy||code.length!==6}>{busy?'Проверяю…':'Подтвердить и открыть админку'}</button>
-    </form>}
+    </form>:<div>
+      <p>Аутентификатор подключён. Сохрани эти резервные коды в надёжном месте. Каждый код можно использовать только один раз.</p>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,padding:12,background:'rgba(127,127,127,.12)',borderRadius:10,fontFamily:'monospace'}}>{backup.map(x=><div key={x}>{x}</div>)}</div>
+      <button className="primary-btn full" onClick={onClose}>Я сохранил коды</button>
+    </div>}
   </div></div>
 }
+
 function PlayerModal({player,onClose,onSave}:{player?:any;onClose:()=>void;onSave:(x:any,y?:string,z?:boolean)=>Promise<void>}){const[p,setP]=useState({...player});const[n,setN]=useState('');const[pos,setPos]=useState('');const[gk,setGk]=useState(false);const isEdit=!!player;return <div className="modal-backdrop"><div className="modal-card"><button className="modal-x" onClick={onClose}><X/></button><div className="eyebrow">ИГРОК</div><h2>{isEdit?'Редактирование игрока':'Новый игрок'}</h2>{isEdit?<><label>Имя<input value={p.name||''} onChange={e=>setP({...p,name:e.target.value})}/></label><label>Позиция<input value={p.position||''} onChange={e=>setP({...p,position:e.target.value})}/></label><label className="check"><input type="checkbox" checked={!!p.is_goalkeeper} onChange={e=>setP({...p,is_goalkeeper:e.target.checked})}/> Вратарь</label><button className="primary-btn full" onClick={()=>onSave(p)}>Сохранить</button></>:<><label>Имя<input value={n} onChange={e=>setN(e.target.value)} placeholder="Иван Иванов"/></label><label>Позиция<input value={pos} onChange={e=>setPos(e.target.value)} placeholder="Защитник"/></label><label className="check"><input type="checkbox" checked={gk} onChange={e=>setGk(e.target.checked)}/> Вратарь</label><button className="primary-btn full" onClick={()=>onSave(n,pos,gk)}>Добавить</button></>}</div></div>}
