@@ -110,8 +110,8 @@ jobs:
             npm ci --no-audit --no-fund
             npm install --no-save --package-lock=false --no-audit --no-fund sharp@0.34.5
             npm run build
-            if grep -qE ^ADMIN_CODE_PEPPER=.{32,} server/.env; then echo ADMIN_CODE_PEPPER=configured; else echo ADMIN_CODE_PEPPER=MISSING; fi
-            if grep -qE ^RESEND_API_KEY=.+ server/.env; then echo RESEND_API_KEY=configured; else echo RESEND_API_KEY=MISSING; fi
+            if grep -qE "^ADMIN_CODE_PEPPER=.{32,}" server/.env; then echo ADMIN_CODE_PEPPER=configured; else echo ADMIN_CODE_PEPPER=MISSING; fi
+            if grep -qE "^RESEND_API_KEY=.+" server/.env; then echo RESEND_API_KEY=configured; else echo RESEND_API_KEY=MISSING; fi
             systemctl restart budnichny-football-api
             systemctl reload nginx
             healthy=false
