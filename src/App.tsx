@@ -1298,7 +1298,7 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,engine,on
         })
       });
       if(imageFile){
-        const mimeToExt:Record<string,string>={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'};
+        const mimeToExt:Record<string,string>={'image/jpeg':'webp','image/png':'webp','image/webp':'webp','image/gif':'gif'};
         const filename=`game-day-${dayId}-${Date.now()}-${Math.random().toString(36).slice(2,8)}.${mimeToExt[imageFile.type]}`;
         const uploaded=await fetch('/api/admin/storage/game-day-images/'+encodeURIComponent(filename),{
           method:'POST',credentials:'same-origin',headers:{'Content-Type':imageFile.type},body:imageFile
