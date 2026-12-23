@@ -118,6 +118,44 @@ jobs:
             if grep -qE "^ADMIN_CODE_PEPPER=.{32,}" server/.env; then echo ADMIN_CODE_PEPPER=configured; else echo ADMIN_CODE_PEPPER=MISSING; fi
             if grep -qE "^RESEND_API_KEY=.+" server/.env; then echo RESEND_API_KEY=configured; else echo RESEND_API_KEY=MISSING; fi
             systemctl restart budnichny-football-api
+            # The current Nginx site only proxies selected GET API paths.
+            # Route every other /api/* endpoint to Express as well (login is POST).
+            python3 - <<'PY'
+            from pathlib import Path
+            import re
+
+            candidates = list(Path('/etc/nginx/sites-enabled').glob('*')) + list(Path('/etc/nginx/conf.d').glob('*.conf'))
+            target = None
+            for path in candidates:
+                if not path.is_file():
+                    continue
+                content = path.read_text()
+                if 'server_name 159.194.225.204 tvoi-bf.ru www.tvoi-bf.ru' in content:
+                    target = path
+                    break
+            if target is None:
+                raise SystemExit('Could not locate the active tvoi-bf.ru Nginx server block')
+            content = target.read_text()
+            marker = '# Budnichny Football API catch-all'
+            if marker not in content:
+                match = re.search(r'(server_name 159\.194\.225\.204 tvoi-bf\.ru www\.tvoi-bf\.ru;)', content)
+                if not match:
+                    raise SystemExit('Could not locate tvoi-bf.ru server_name directive')
+                block = '''
+                # Budnichny Football API catch-all
+                location ^~ /api/ {
+                    proxy_pass http://127.0.0.1:3001;
+                    proxy_http_version 1.1;
+                    proxy_set_header Host $host;
+                    proxy_set_header X-Real-IP $remote_addr;
+                    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                    proxy_set_header X-Forwarded-Proto $scheme;
+                }
+            '''
+                content = content[:match.end()] + '\\n' + block + content[match.end():]
+                target.write_text(content)
+            PY
+            nginx -t
             systemctl reload nginx
             healthy=false
             for attempt in $(seq 1 15); do
