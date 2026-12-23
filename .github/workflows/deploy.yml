@@ -122,7 +122,7 @@ jobs:
             # The current Nginx site only proxies selected GET API paths.
             # Route every other /api/* endpoint to Express as well (login is POST).
             if ! grep -q "Budnichny Football API catch-all" /etc/nginx/sites-enabled/*; then
-              sed -i '/server_name 159.194.225.204 tvoi-bf.ru www.tvoi-bf.ru;/a\\
+              sed -i "/server_name 159.194.225.204 tvoi-bf.ru www.tvoi-bf.ru;/a\\
             # Budnichny Football API catch-all\\
             location ^~ /api/ {\\
                 proxy_pass http://127.0.0.1:3001;\\
