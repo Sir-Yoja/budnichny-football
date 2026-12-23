@@ -87,7 +87,6 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
 };
 const adminTeamName=(team:any)=>{const colors:Record<string,string>={'Пунктуальные':'Белые','Сообразительные':'Тёмные','Красивые':'Красные','Стильные':'Жёлтые'};const name=team?.name||'Команда';return colors[name]?`${name} (${colors[name]})`:name;};
 const isNonNegativeInteger=(value:any)=>value!==''&&value!==null&&value!==undefined&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
-const dayStatsHaveValues=(rows:any[])=>rows.some(x=>['goals','assists','conceded','own_goals','saves'].some(k=>(Number(x[k])||0)!==0));
 
 export default function App(){
   const frame=useRef<HTMLIFrameElement>(null);
@@ -939,7 +938,7 @@ function AccountPage({session,adminVerified,players,days,games,teams,dayPlayers,
   </div>}
  </section>;
 }
-async function writeAdminHistory(engine:any,section:'accounts'|'moderation',action:string,description:string,target?:string,details:any={}){
+async function writeAdminHistory(section:'accounts'|'moderation',action:string,description:string,target?:string,details:any={}){
  await apiPost('/api/admin/history',{section,action,description,target:target||null,details});
 }
 function AdminActionHistory({engine,section}:{engine:any;section:'accounts'|'moderation'}){
@@ -967,7 +966,7 @@ function AccountRequestsAdmin({engine,players,onRefresh}:{engine:any;players:any
  const [rows,setRows]=useState<any[]>([]),[maxUses,setMaxUses]=useState('1'),[ttl,setTtl]=useState('14'),[busy,setBusy]=useState(false),[invite,setInvite]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState('');
  const load=async()=>{const r=await apiRequest('/api/admin/link-requests');setRows(r||[])};
  useEffect(()=>{load().catch(e=>setError(e.message||'Ошибка загрузки'))},[engine]);
- const create=async()=>{setBusy(true);setError('');setMessage('');setInvite('');try{const r=await apiPost('/api/admin/invitations',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setInvite(r.token);await writeAdminHistory(engine,'accounts','invitation_created','Создан код приглашения: '+maxUses+' использований, срок '+ttl+' дн.','Приглашение',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setMessage('Код создан. Скопируй его и отправь игроку лично.');}catch(e:any){setError(e.message||'Не удалось создать приглашение')}finally{setBusy(false)}};
+ const create=async()=>{setBusy(true);setError('');setMessage('');setInvite('');try{const r=await apiPost('/api/admin/invitations',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setInvite(r.token);await writeAdminHistory('accounts','invitation_created','Создан код приглашения: '+maxUses+' использований, срок '+ttl+' дн.','Приглашение',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setMessage('Код создан. Скопируй его и отправь игроку лично.');}catch(e:any){setError(e.message||'Не удалось создать приглашение')}finally{setBusy(false)}};
  const copyInvite=async()=>{try{await navigator.clipboard.writeText(invite);setMessage('Код скопирован. Можно отправлять игроку.');setError('')}catch{setError('Не удалось скопировать код. Выдели его и скопируй вручную.')}};
  const decide=async(id:number,decision:string)=>{const note=decision==='needs_correction'?prompt('Что нужно исправить?')||'Нужно уточнить данные':null;setBusy(true);setError('');try{await apiPost('/api/admin/link-requests/'+id+'/review',{decision,note});const req=rows.find(x=>x.id===id),playerName=players.find(x=>String(x.id)===String(req?.player_id))?.name||'Игрок #'+req?.player_id,decisionLabel=decision==='approved'?'подтвердил':decision==='rejected'?'отклонил':'вернул на уточнение';await writeAdminHistory(engine,'accounts','link_request_'+decision,'Ты '+decisionLabel+' заявку на привязку аккаунта: '+playerName+'.',playerName,{request_id:id,note});await load();await onRefresh()}catch(e:any){setError(e.message||'Не удалось обработать заявку')}finally{setBusy(false)}};
  return <div className="account-links-page">
@@ -1071,10 +1070,8 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
       rosterNow.forEach(x=>{empty[String(x.player_id)]={goals:0,assists:0,conceded:0,own_goals:0,saves:0,goalkeeper:!!x.goalkeeper};});
       setDraft(empty);setStatsLoading(true);
       try{
-        const result=await engine?.sb?.from('game_player_stats').select('*').eq('game_id',game.id);
-        if(result?.error)throw result.error;
+        const rows=await apiRequest('/api/admin/games/'+game.id+'/statistics');
         if(cancelled)return;
-        const rows=result?.data||[];
         const next={...empty};
         rows.forEach((x:any)=>{next[String(x.player_id)]={goals:+x.goals||0,assists:+x.assists||0,conceded:+x.conceded||0,own_goals:+x.own_goals||0,saves:+x.saves||0,goalkeeper:!!x.goalkeeper};});
         setDraft(next);
