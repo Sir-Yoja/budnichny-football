@@ -136,5 +136,22 @@ jobs:
             homepage="$(curl -fsS --retry 5 --retry-delay 2 -H "Host: tvoi-bf.ru" http://127.0.0.1/)"
             printf "%s" "$homepage" | grep -q "<div id=\"root\"" || (echo "Homepage HTML is missing the React root" && exit 1)
             echo "Homepage returned HTTP 200 and contains the React root."
+            echo "Checking local POST routing for the Beget login endpoint..."
+            local_login_status="$(curl -sS -o /tmp/bf-login-local.txt -w "%{http_code}" -X POST -H "Host: tvoi-bf.ru" -H "Content-Type: application/json" --data '{}' http://127.0.0.1/api/auth/login)"
+            echo "Local POST /api/auth/login HTTP: $local_login_status"
+            if [ "$local_login_status" = "405" ] || [ "$local_login_status" = "000" ]; then
+              cat /tmp/bf-login-local.txt
+              echo "Local login POST is not reaching the Express endpoint."
+              nginx -T 2>&1 | grep -nE "server_name|location /api|limit_except|proxy_pass" | tail -n 80 || true
+              exit 1
+            fi
+            echo "Checking public POST routing for the Beget login endpoint..."
+            public_login_status="$(curl -sS --max-time 15 -o /tmp/bf-login-public.txt -w "%{http_code}" -X POST -H "Content-Type: application/json" --data '{}' https://tvoi-bf.ru/api/auth/login || true)"
+            echo "Public POST /api/auth/login HTTP: $public_login_status"
+            if [ "$public_login_status" = "405" ]; then
+              cat /tmp/bf-login-public.txt
+              echo "Public domain is blocking POST requests to the API."
+              exit 1
+            fi
           '
           
