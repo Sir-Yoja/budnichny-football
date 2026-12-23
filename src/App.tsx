@@ -27,6 +27,17 @@ const apiRequest=async<T=any>(url:string,options:RequestInit={}):Promise<T>=>{
  return payload as T;
 };
 const apiPost=(url:string,body:any)=>apiRequest(url,{method:'POST',body:JSON.stringify(body)});
+const syncBegetSession=async(client:any,session:any)=>{
+ const accessToken=session?.access_token;
+ if(!accessToken)throw new Error('Токен авторизации отсутствует.');
+ const response=await fetch('/api/auth/session',{
+  method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({access_token:accessToken,supabase_key:client?.supabaseKey})
+ });
+ const payload=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error(payload?.error||'Не удалось создать сессию Beget.');
+ return payload;
+};
 const apiPatch=(url:string,body:any)=>apiRequest(url,{method:'PATCH',body:JSON.stringify(body)});
 const fmtDate=(v:string)=>{ if(!v)return '—'; const d=new Date(`${v}T00:00:00`); return new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'}).format(d); };
 const dayName=(v:string)=>{ if(!v)return ''; const d=new Date(`${v}T00:00:00`); return new Intl.DateTimeFormat('ru-RU',{weekday:'long'}).format(d).toUpperCase(); };
@@ -232,9 +243,12 @@ export default function App(){
       };
       const hasOAuthPayload=window.location.hash.includes('access_token=')||new URLSearchParams(window.location.search).has('code');
       if(hasOAuthPayload)void restoreOAuthSession();
-      const authListener=w.sb.auth.onAuthStateChange((_event:any,nextSession:any)=>{
+      const authListener=w.sb.auth.onAuthStateChange((event:any,nextSession:any)=>{
         setSession(nextSession||null);
         if(!nextSession)setAdminVerified(false);
+        if(nextSession&&(event==='SIGNED_IN'||event==='TOKEN_REFRESHED')){
+          void syncBegetSession(w.sb,nextSession).catch(error=>console.warn('Сессия Beget не обновлена:',error));
+        }
         window.setTimeout(()=>{void refresh();},0);
       });
       (w as any).__authSubscription=authListener?.data?.subscription;
@@ -607,16 +621,7 @@ export default function App(){
       if(/email not confirmed/i.test(msg)) throw new Error('Email администратора не подтверждён в Supabase.');
       throw new Error(msg||'Не удалось войти в админку.');
     }
-    const accessToken=r.data?.session?.access_token;
-    if(!accessToken)throw new Error('Supabase не вернул токен авторизации.');
-    const appSession=await fetch('/api/auth/session',{
-      method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({access_token:accessToken,supabase_key:w.sb!.supabaseKey})
-    });
-    const appSessionData=await appSession.json().catch(()=>({}));
-    if(!appSession.ok)throw new Error(appSessionData.error==='supabase_session_invalid'
-      ?'Не удалось подтвердить сессию на сервере Beget.'
-      :'Не удалось создать защищённую сессию Beget: '+(appSessionData.error||appSession.status));
+    await syncBegetSession(w.sb,r.data?.session);
     setSession(r.data?.session||null);setAdminVerified(false);
     const sent=await w.sb!.functions.invoke('admin-email-code',{body:{action:'send'}});
     if(sent.error||sent.data?.error)throw new Error(sent.data?.error||sent.error?.message||'Не удалось отправить код на Email.');
