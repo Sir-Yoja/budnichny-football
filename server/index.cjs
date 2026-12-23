@@ -978,6 +978,140 @@ app.delete('/api/admin/match-players/:id', requireAuth, requireAdmin, async (req
   catch(e){console.error('Match player deletion failed:',e.message);res.status(409).json({error:'match_player_delete_conflict'});}
 });
 
+// Atomic replacement of a complete game day: teams, games and daily roster/statistics.
+app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (req, res) => {
+  const dayId = Number(req.params.id);
+  const body = req.body || {};
+  const { game_date, game_time, place, teams: teamRows, games: gameRows, players: playerRows,
+          clear_match_details = false, clear_changed_game_stats = false } = body;
+  const validCount = value => Number.isSafeInteger(Number(value)) && Number(value) >= 0;
+  if (!Number.isSafeInteger(dayId) || dayId <= 0 ||
+      typeof game_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(game_date) ||
+      !Array.isArray(teamRows) || teamRows.length < 2 || teamRows.length > 4 ||
+      !Array.isArray(gameRows) || !Array.isArray(playerRows) ||
+      typeof clear_match_details !== 'boolean' || typeof clear_changed_game_stats !== 'boolean') {
+    return res.status(400).json({ error: 'invalid_game_day_payload' });
+  }
+  if (teamRows.some((t,i) => typeof t.name !== 'string' || !t.name.trim() ||
+      t.name.trim().length > 80 || !validCount(t.sort_order ?? i+1))) {
+    return res.status(400).json({ error: 'invalid_team_payload' });
+  }
+  if (playerRows.some(p => !validCount(p.player_id) || Number(p.player_id) < 1 ||
+      !validCount(p.team_id) || Number(p.team_id) < 1 ||
+      ['goals','assists','conceded','own_goals','saves'].some(k => !validCount(p[k] ?? 0)) ||
+      (p.goalkeeper !== undefined && typeof p.goalkeeper !== 'boolean'))) {
+    return res.status(400).json({ error: 'invalid_daily_player_payload' });
+  }
+  if (gameRows.some(g => !validCount(g.score_a) || !validCount(g.score_b) ||
+      !validCount(g.game_order) || !validCount(g.team_a_id) || !validCount(g.team_b_id) ||
+      Number(g.team_a_id) === Number(g.team_b_id))) {
+    return res.status(400).json({ error: 'invalid_game_payload' });
+  }
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const day = await client.query('SELECT id FROM public.game_days WHERE id=$1 FOR UPDATE', [dayId]);
+    if (!day.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'game_day_not_found' });
+    }
+    const existingTeams = await client.query('SELECT id FROM public.teams WHERE game_day_id=$1', [dayId]);
+    const existingGames = await client.query('SELECT id,team_a_id,team_b_id FROM public.games WHERE game_day_id=$1', [dayId]);
+    const teamMap = new Map();
+    for (let i=0;i<teamRows.length;i++) {
+      const t=teamRows[i];
+      const id=Number(t.id);
+      if (Number.isSafeInteger(id) && id>0 && existingTeams.rows.some(x=>Number(x.id)===id)) {
+        const updated=await client.query(
+          'UPDATE public.teams SET name=$2,color=$3,sort_order=$4 WHERE id=$1 AND game_day_id=$5 RETURNING id',
+          [id,t.name.trim(),t.color || null,Number(t.sort_order ?? i+1),dayId]
+        );
+        teamMap.set(String(t.id), Number(updated.rows[0].id));
+      } else {
+        const inserted=await client.query(
+          'INSERT INTO public.teams(game_day_id,name,color,sort_order) VALUES($1,$2,$3,$4) RETURNING id',
+          [dayId,t.name.trim(),t.color || null,Number(t.sort_order ?? i+1)]
+        );
+        teamMap.set(String(t.id), Number(inserted.rows[0].id));
+      }
+    }
+    const resolveTeam = id => teamMap.get(String(id)) || (existingTeams.rows.some(x=>Number(x.id)===Number(id)) ? Number(id) : null);
+    const keptGameIds = new Set();
+    const changedGameIds = new Set();
+    for (let i=0;i<gameRows.length;i++) {
+      const g=gameRows[i];
+      const a=resolveTeam(g.team_a_id), b=resolveTeam(g.team_b_id);
+      if (!a || !b || a===b) throw new Error('game_team_mismatch');
+      const id=Number(g.id);
+      if (Number.isSafeInteger(id) && id>0 && existingGames.rows.some(x=>Number(x.id)===id)) {
+        const before=existingGames.rows.find(x=>Number(x.id)===id);
+        if (Number(before.team_a_id)!==a || Number(before.team_b_id)!==b) changedGameIds.add(id);
+        await client.query(
+          'UPDATE public.games SET team_a_id=$2,team_b_id=$3,score_a=$4,score_b=$5,game_order=$6 WHERE id=$1 AND game_day_id=$7',
+          [id,a,b,Number(g.score_a),Number(g.score_b),Number(g.game_order ?? i+1),dayId]
+        );
+        keptGameIds.add(id);
+      } else {
+        const inserted=await client.query(
+          'INSERT INTO public.games(game_day_id,team_a_id,team_b_id,score_a,score_b,game_order) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',
+          [dayId,a,b,Number(g.score_a),Number(g.score_b),Number(g.game_order ?? i+1)]
+        );
+        keptGameIds.add(Number(inserted.rows[0].id));
+      }
+    }
+    const removedGameIds=existingGames.rows.map(x=>Number(x.id)).filter(id=>!keptGameIds.has(id));
+    const affectedStatGameIds=[...new Set([...removedGameIds,...(clear_changed_game_stats?[...changedGameIds]:[])])];
+    if (clear_match_details) {
+      await client.query('DELETE FROM public.game_player_stats WHERE game_day_id=$1',[dayId]);
+    } else if (affectedStatGameIds.length) {
+      await client.query('DELETE FROM public.game_player_stats WHERE game_id=ANY($1::bigint[])',[affectedStatGameIds]);
+    }
+    if (removedGameIds.length) {
+      await client.query('DELETE FROM public.games WHERE id=ANY($1::bigint[]) AND game_day_id=$2',[removedGameIds,dayId]);
+    }
+    const selectedPlayers=new Set();
+    for (const p of playerRows) {
+      const teamId=resolveTeam(p.team_id);
+      if (!teamId) throw new Error('daily_player_team_mismatch');
+      selectedPlayers.add(Number(p.player_id));
+      await client.query(`
+        INSERT INTO public.game_day_players
+          (game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        ON CONFLICT(game_day_id,player_id) DO UPDATE SET
+          team_id=EXCLUDED.team_id,goals=EXCLUDED.goals,assists=EXCLUDED.assists,
+          conceded=EXCLUDED.conceded,own_goals=EXCLUDED.own_goals,
+          saves=EXCLUDED.saves,goalkeeper=EXCLUDED.goalkeeper
+      `,[dayId,Number(p.player_id),teamId,Number(p.goals||0),Number(p.assists||0),
+          Number(p.conceded||0),Number(p.own_goals||0),Number(p.saves||0),!!p.goalkeeper]);
+    }
+    await client.query(
+      'DELETE FROM public.game_day_players WHERE game_day_id=$1 AND NOT (player_id=ANY($2::bigint[]))',
+      [dayId,[...selectedPlayers]]
+    );
+    const keptTeamIds=[...teamMap.values()];
+    await client.query(
+      'DELETE FROM public.teams WHERE game_day_id=$1 AND NOT (id=ANY($2::bigint[]))',
+      [dayId,keptTeamIds]
+    );
+    await client.query(
+      'UPDATE public.game_days SET game_date=$2,game_time=$3,place=$4 WHERE id=$1',
+      [dayId,game_date,game_time || null,place || null]
+    );
+    await client.query('COMMIT');
+    res.json({ success:true, game_day_id:dayId, teams_saved:teamMap.size,
+      games_saved:keptGameIds.size, players_saved:selectedPlayers.size,
+      removed_games:removedGameIds.length, cleared_match_details:clear_match_details });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Complete game day save failed:',error.message);
+    res.status(error.message==='game_team_mismatch'||error.message==='daily_player_team_mismatch'?400:500)
+      .json({ error:error.message==='game_team_mismatch'||error.message==='daily_player_team_mismatch'?error.message:'game_day_save_failed' });
+  } finally {
+    client.release();
+  }
+});
+
 app.get('/api/account', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
