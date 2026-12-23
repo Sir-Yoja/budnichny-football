@@ -611,7 +611,7 @@ export default function App(){
     if(!accessToken)throw new Error('Supabase не вернул токен авторизации.');
     const appSession=await fetch('/api/auth/session',{
       method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({access_token:accessToken})
+      body:JSON.stringify({access_token:accessToken,supabase_key:w.sb!.supabaseKey})
     });
     const appSessionData=await appSession.json().catch(()=>({}));
     if(!appSession.ok)throw new Error(appSessionData.error==='supabase_session_invalid'
