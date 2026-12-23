@@ -208,6 +208,74 @@ app.get('/api/health', async (req, res) => {
 });
 
 // Проверка собственной серверной сессии
+// Local administrator password login. Password hashes are the existing Supabase bcrypt hashes,
+// verified locally in PostgreSQL; no request is sent to Supabase Auth.
+const adminLoginAttempts = new Map();
+app.post('/api/auth/login', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const submittedEmail = String(req.body?.email || '').trim().toLowerCase();
+  const password = req.body?.password;
+  if (!submittedEmail || typeof password !== 'string' || password.length < 1 || password.length > 1024) {
+    return res.status(400).json({ error: 'invalid_credentials', message: 'Введите email и пароль.' });
+  }
+  const allowedAdminEmails = new Set([ADMIN_LOGIN_EMAIL, ADMIN_EMAIL]);
+  if (!allowedAdminEmails.has(submittedEmail)) {
+    return res.status(401).json({ error: 'invalid_credentials', message: 'Неверный email или пароль.' });
+  }
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const recentAttempts = (adminLoginAttempts.get(ip) || []).filter(time => time > now - 15 * 60 * 1000);
+  if (recentAttempts.length >= 10) {
+    return res.status(429).json({ error: 'login_rate_limited', message: 'Слишком много попыток. Попробуйте через 15 минут.' });
+  }
+  recentAttempts.push(now);
+  adminLoginAttempts.set(ip, recentAttempts);
+  try {
+    const login = await db.query(`
+      SELECT u.id, u.email,
+        COALESCE(u.raw_app_meta_data -> 'providers', '[]'::jsonb) AS providers
+      FROM auth.users u
+      WHERE u.id = $1
+        AND lower(u.email) = lower($2)
+        AND u.encrypted_password IS NOT NULL
+        AND u.encrypted_password <> ''
+        AND extensions.crypt($3, u.encrypted_password) = u.encrypted_password
+      LIMIT 1
+    `, [ADMIN_USER_ID, ADMIN_LOGIN_EMAIL, password]);
+    if (!login.rows.length) {
+      return res.status(401).json({ error: 'invalid_credentials', message: 'Неверный email или пароль.' });
+    }
+    adminLoginAttempts.delete(ip);
+    const user = login.rows[0];
+    const sessionId = crypto.randomUUID();
+    const token = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000);
+    const oldToken = getCookie(req, COOKIE_NAME);
+    if (oldToken) {
+      await db.query('UPDATE public.app_sessions SET revoked_at=NOW() WHERE token_hash=$1 AND revoked_at IS NULL', [hashToken(oldToken)]);
+    }
+    await db.query(`
+      INSERT INTO public.app_sessions (token_hash,user_id,expires_at,session_id)
+      VALUES ($1,$2,$3,$4)
+      ON CONFLICT (session_id) DO UPDATE SET
+        token_hash=EXCLUDED.token_hash,user_id=EXCLUDED.user_id,
+        expires_at=EXCLUDED.expires_at,revoked_at=NULL,last_seen_at=NOW()
+    `, [hashToken(token), user.id, expiresAt, sessionId]);
+    res.setHeader('Set-Cookie',
+      `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS*86400}${COOKIE_SECURE?'; Secure':''}`);
+    res.json({ success: true, user: {
+      id: user.id,
+      email: user.email,
+      app_metadata: { providers: Array.isArray(user.providers) ? user.providers : [] },
+      user_metadata: {}
+    }});
+  } catch (error) {
+    console.error('Local administrator login failed:', error.message);
+    res.status(503).json({ error: 'local_admin_login_unavailable',
+      message: 'Локальная проверка пароля временно недоступна. Проверьте конфигурацию базы данных.' });
+  }
+});
+
 app.post('/api/auth/session', async (req, res) => {
   const accessToken = req.body?.access_token;
   if (typeof accessToken !== 'string' || accessToken.length < 20 || accessToken.length > 8192) {
