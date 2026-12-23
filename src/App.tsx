@@ -122,15 +122,17 @@ export default function App(){
       const bg=w.document ? getComputedStyle(w.document.body).backgroundImage : '';
       if(bg && bg!=='none') setLegacyBackground(bg);
     }catch{}
-    try{ await Promise.all([w.loadPlayers?.(),w.loadDays?.()]); }
-    catch(e){ console.error(e); }
-    try{ if(!w.__leagueIcons) w.renderPlayers?.(); }catch{}
-    const state=w.getLeagueState?.();
     let apiLeague:any=null;
     try{
       const response=await fetch('/api/league',{credentials:'same-origin',cache:'no-store'});
       if(response.ok)apiLeague=await response.json();
     }catch(error){console.warn('API лиги временно недоступен, используем резервный источник:',error);}
+    if(!apiLeague){
+      try{ await Promise.all([w.loadPlayers?.(),w.loadDays?.()]); }
+      catch(e){ console.error(e); }
+    }
+    try{ if(!w.__leagueIcons) w.renderPlayers?.(); }catch{}
+    const state=w.getLeagueState?.();
     const loadedPlayers=[...(apiLeague?.players||state?.players||w.players||[])];
     setPlayers(loadedPlayers);
     setDays([...(apiLeague?.game_days||state?.days||w.days||[])]);
