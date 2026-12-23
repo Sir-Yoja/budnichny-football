@@ -635,7 +635,8 @@ export default function App(){
     const result=await apiPost('/api/admin-auth/verify',{code});
     const check=await apiRequest('/api/auth/admin-status');
     if(check?.is_admin!==true||check?.verified!==true)throw new Error('Код принят, но сервер Beget не подтвердил права администратора.');
-    if(!result?.backup_codes?.length){setAdminVerified(true);setAdminView(true);setLoginOpen(false);await refresh();}
+    if(result?.backup_codes?.length){setAdminVerified(true);setAdminView(true);await refresh();}
+    else {setAdminVerified(true);setAdminView(true);setLoginOpen(false);await refresh();}
     return result?.backup_codes||[];
   };
   const logout=async()=>{
@@ -1484,10 +1485,10 @@ function LoginModal({onClose,onLogin,onVerify}:{onClose:()=>void;onLogin:(e:stri
       <p>Введи шестизначный код, который покажет приложение. Код меняется каждые 30 секунд.</p>
       <label>Код из Яндекс ID<input value={code} onChange={x=>setCode(x.target.value.replace(/\D/g,'').slice(0,6))} inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="000000" maxLength={6}/></label>
       {err&&<div className="error">{err}</div>}
-      <button className="primary-btn full" type="submit" disabled={busy||code.length!==6}>{busy?'Проверяю…':'Подключить аутентификатор'}</button>
+      <button className="primary-btn full" type="submit" disabled={busy||(stage==='setup'?code.length!==6:!(code.length===6||code.length===10))}>{busy?'Проверяю…':'Подключить аутентификатор'}</button>
     </form>:stage==='totp'?<form onSubmit={x=>{x.preventDefault();verify()}}>
       <p>Открой Яндекс ID → Ключ и введи текущий шестизначный код для «Будничный футбол».</p>
-      <label>Код из приложения<input value={code} onChange={x=>setCode(x.target.value.replace(/\D/g,'').slice(0,6))} inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="000000" maxLength={6}/></label>
+      <label>Код из приложения или резервный код<input value={code} onChange={x=>setCode(x.target.value.replace(/\D/g,'').slice(0,6))} inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="000000" maxLength={6}/></label>
       {err&&<div className="error">{err}</div>}
       <button className="primary-btn full" type="submit" disabled={busy||code.length!==6}>{busy?'Проверяю…':'Подтвердить и открыть админку'}</button>
     </form>:<div>
