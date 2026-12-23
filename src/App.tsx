@@ -20,6 +20,14 @@ type Engine = Window & {
   teamResultsForDay?:(gameDayId:number,teamId:number,gameList?:any[])=>any;dayRatingForEntry?:(entry:any,gameList?:any[])=>number;
 };
 
+const apiRequest=async<T=any>(url:string,options:RequestInit={}):Promise<T>=>{
+ const response=await fetch(url,{...options,credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})}});
+ const payload=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error(payload?.error||`API error ${response.status}`);
+ return payload as T;
+};
+const apiPost=(url:string,body:any)=>apiRequest(url,{method:'POST',body:JSON.stringify(body)});
+const apiPatch=(url:string,body:any)=>apiRequest(url,{method:'PATCH',body:JSON.stringify(body)});
 const fmtDate=(v:string)=>{ if(!v)return '—'; const d=new Date(`${v}T00:00:00`); return new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'}).format(d); };
 const dayName=(v:string)=>{ if(!v)return ''; const d=new Date(`${v}T00:00:00`); return new Intl.DateTimeFormat('ru-RU',{weekday:'long'}).format(d).toUpperCase(); };
 const localDateKey=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
@@ -627,59 +635,42 @@ export default function App(){
     await getEngine()?.sb?.auth.signOut();
     setSession(null);setAdminVerified(false);setAdminView(true);
   };
-  const addPlayer=async(name:string,position:string='',gk:boolean=false)=>{const w=getEngine(); const r=await w?.sb?.from('players').insert({name,position:position||null,is_goalkeeper:gk}).select().single(); if(r?.error)throw r.error; await refresh();setNewPlayerOpen(false);};
-  const updatePlayer=async(p:any)=>{const w=getEngine();const r=await w?.sb?.from('players').update({name:p.name,position:p.position||null,is_goalkeeper:!!p.is_goalkeeper}).eq('id',p.id).select().single();if(r?.error)throw r.error;await refresh();setEditingPlayer(null);};
+  const addPlayer=async(name:string,position:string='',gk:boolean=false)=>{await apiPost('/api/admin/players',{name,position:position||null,is_goalkeeper:gk});await refresh();setNewPlayerOpen(false);};
+  const updatePlayer=async(p:any)=>{await apiPatch('/api/admin/players/'+p.id,{name:p.name,position:p.position||null,is_goalkeeper:!!p.is_goalkeeper});await refresh();setEditingPlayer(null);};
   const togglePlayerDebuff=async(playerId:number,enabled:boolean)=>{
     if(!adminVerified)throw new Error('Переключатель доступен только администратору.');
-    const w=getEngine();if(!w?.sb)throw new Error('Нет подключения к базе данных.');
     const player=players.find((item:any)=>String(item.id)===String(playerId));if(!player)throw new Error('Игрок не найден.');
     if(isProtectedAdminPlayer(player,playerAccountBadges))throw new Error('Администратор полностью исключён из системы дебаффов.');
     const effects=getAttendanceEffects(dayPlayers.filter((row:any)=>String(row.player_id)===String(playerId)),days,games,undefined,player.cancelled_absence_dates);
     const nextAmount=enabled?effects.totalDebuff:0;
     if(enabled&&nextAmount<=0)throw new Error('Игрок пока не попадает под условия дебаффа.');
-    const result=await w.sb.from('players').update({debuff_enabled:enabled,debuff_amount:nextAmount}).eq('id',playerId).select().single();
-    if(result?.error)throw result.error;
-    setPlayers(prev=>prev.map((item:any)=>String(item.id)===String(playerId)?{...item,...result.data}:item));
-    setPlayerProfile((prev:any)=>prev&&String(prev.id)===String(playerId)?{...prev,...result.data}:prev);
-    return result.data;
+    const result=await apiPatch('/api/admin/players/'+playerId,{debuff_enabled:enabled,debuff_amount:nextAmount});
+    setPlayers(prev=>prev.map((item:any)=>String(item.id)===String(playerId)?{...item,...result}:item));
+    setPlayerProfile((prev:any)=>prev&&String(prev.id)===String(playerId)?{...prev,...result}:prev);
+    return result;
   };
   const togglePlayerCancelledDay=async(playerId:number,cancelled:boolean)=>{
     if(!adminVerified)throw new Error('Отметка доступна только администратору.');
-    const w=getEngine();if(!w?.sb)throw new Error('Нет подключения к базе данных.');
     const player=players.find((item:any)=>String(item.id)===String(playerId));if(!player)throw new Error('Игрок не найден.');
     const today=localDateKey();
     const current=Array.isArray(player.cancelled_absence_dates)?player.cancelled_absence_dates.map((date:any)=>String(date).slice(0,10)):[];
     const next=cancelled?Array.from(new Set([...current,today])).sort():current.filter((date:string)=>date!==today);
-    const result=await w.sb.from('players').update({cancelled_absence_dates:next}).eq('id',playerId).select().single();
-    if(result?.error)throw result.error;
-    setPlayers(prev=>prev.map((item:any)=>String(item.id)===String(playerId)?{...item,...result.data}:item));
-    setPlayerProfile((prev:any)=>prev&&String(prev.id)===String(playerId)?{...prev,...result.data}:prev);
-    return result.data;
+    const result=await apiPatch('/api/admin/players/'+playerId,{cancelled_absence_dates:next});
+    setPlayers(prev=>prev.map((item:any)=>String(item.id)===String(playerId)?{...item,...result}:item));
+    setPlayerProfile((prev:any)=>prev&&String(prev.id)===String(playerId)?{...prev,...result}:prev);
+    return result;
   };
   const deletePlayer=async(id:number)=>{
     if(!confirm('Удалить игрока и всю его статистику, в том числе по отдельным матчам?'))return;
-    const w=getEngine();if(!w?.sb){alert('Нет подключения к базе данных.');return;}
-    try{
-      const m=await w.sb.from('game_player_stats').delete().eq('player_id',id);if(m.error)throw m.error;
-      const a=await w.sb.from('game_day_players').delete().eq('player_id',id);if(a.error)throw a.error;
-      const r=await w.sb.from('players').delete().eq('id',id);if(r.error)throw r.error;
-      await refresh();
-    }catch(e:any){try{await refresh();}catch{}alert(`Не удалось полностью удалить игрока: ${e?.message||'ошибка базы данных'}. Проверь связанные записи — операции удаления в базе не являются одной транзакцией.`);}
+    try{await apiRequest('/api/admin/players/'+id,{method:'DELETE'});await refresh();}
+    catch(e:any){try{await refresh();}catch{}alert(`Не удалось удалить игрока: ${e?.message||'ошибка API'}.`);}
   };
   const deleteGameDay=async(id:number)=>{
     const day=days.find((d:any)=>String(d.id)===String(id));
     if(!day)return;
     if(!confirm(`Удалить игровой день ${fmtDate(day.game_date)}${day.place?' · '+day.place:''}? Все матчи, команды и статистика этого дня будут удалены. Это действие нельзя отменить.`))return;
-    const w=getEngine(); if(!w?.sb) { alert('Нет подключения к базе данных.'); return; }
-    try{
-      let r=await w.sb.from('game_player_stats').delete().eq('game_day_id',id); if(r.error)throw r.error;
-      r=await w.sb.from('game_day_players').delete().eq('game_day_id',id); if(r.error)throw r.error;
-      r=await w.sb.from('games').delete().eq('game_day_id',id); if(r.error)throw r.error;
-      r=await w.sb.from('teams').delete().eq('game_day_id',id); if(r.error)throw r.error;
-      r=await w.sb.from('game_days').delete().eq('id',id); if(r.error)throw r.error;
-      await refresh();
-      if(day.image_path){try{await w.removeGameDayImage?.(day.image_path);}catch(e:any){alert('Игровой день удалён, но файл изображения остался в хранилище: '+(e?.message||'ошибка удаления файла'));}}
-    }catch(e:any){try{await refresh();}catch{}alert('Не удалось полностью удалить игровой день: '+(e?.message||'неизвестная ошибка')+'. Проверь состояние связанных записей перед повторной попыткой.');}
+    try{await apiRequest('/api/admin/game-days/'+id,{method:'DELETE'});await refresh();}
+    catch(e:any){try{await refresh();}catch{}alert('Не удалось удалить игровой день: '+(e?.message||'ошибка API')+'.');}
   };
 
   const stats=useMemo(()=>({players:players.length,days:days.length,games:games.length,participants:dayPlayers.length}),[players,days,games,dayPlayers]);
