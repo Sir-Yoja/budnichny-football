@@ -203,7 +203,7 @@ export default function App(){
       const local=await apiRequest('/api/admin-auth/session');
       if(local?.authenticated&&local?.user){
         const user=local.user;
-        setSession({user:{id:user.user_id||user.id,email:user.email,app_metadata:{providers:user.providers||[]},user_metadata:{}}});
+        setSession({user:{id:user.user_id||user.id,email:user.username||user.email,app_metadata:{providers:user.providers||[]},user_metadata:{}}});
         const allowed=local?.verified===true;
         setAdminVerified(allowed);
         const legacyButton=w.document?.getElementById('heroAdminBtn');
@@ -625,7 +625,7 @@ export default function App(){
     if(!cleanUsername || !password) throw new Error('Введите логин и пароль.');
     const result=await apiPost('/api/admin-auth/login',{username:cleanUsername,password});
     if(!result?.success||!result?.user?.id||result?.verified!==true)throw new Error('Не удалось создать защищённую сессию администратора.');
-    setSession({user:result.user});
+    setSession({user:{...result.user,email:result.user.username}});
     setAdminVerified(true);
     setAdminView(true);
     setAdminSection('overview');
