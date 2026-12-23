@@ -23,7 +23,7 @@ type Engine = Window & {
 const apiRequest=async<T=any>(url:string,options:RequestInit={}):Promise<T>=>{
  const response=await fetch(url,{...options,credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})}});
  const payload=await response.json().catch(()=>({}));
- if(!response.ok)throw new Error(payload?.error||`API error ${response.status}`);
+ if(!response.ok)throw new Error(payload?.message||payload?.error||`API error ${response.status}`);
  return payload as T;
 };
 const apiPost=(url:string,body:any)=>apiRequest(url,{method:'POST',body:JSON.stringify(body)});
@@ -619,14 +619,11 @@ export default function App(){
     }
     await syncBegetSession(w.sb,r.data?.session);
     setSession(r.data?.session||null);setAdminVerified(false);
-    const sent=await w.sb!.functions.invoke('admin-email-code',{body:{action:'send'}});
-    if(sent.error||sent.data?.error)throw new Error(sent.data?.error||sent.error?.message||'Не удалось отправить код на Email.');
+    await apiPost('/api/auth/admin-email-code',{action:'send'});
     setAdminSection('overview');
   };
   const verifyAdminCode=async(code:string)=>{
-    const w=await waitForEngine();
-    const result=await w.sb!.functions.invoke('admin-email-code',{body:{action:'verify',code}});
-    if(result.error||result.data?.error)throw new Error(result.data?.error||result.error?.message||'Не удалось подтвердить код.');
+    await apiPost('/api/auth/admin-email-code',{action:'verify',code});
     const check=await apiRequest('/api/auth/admin-status');
     if(check?.is_admin!==true||check?.verified!==true)throw new Error('Код принят, но сервер Beget не подтвердил права администратора. Обнови страницу и попробуй снова.');
     setAdminVerified(true);setAdminView(true);setLoginOpen(false);await refresh();
