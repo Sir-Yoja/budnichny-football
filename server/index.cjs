@@ -74,6 +74,20 @@ function hashToken(token) {
 }
 
 async function loadSessionUser(token, adminToken = null) {
+  if (adminToken && adminToken.length <= 200) {
+    const adminHash = hashToken(adminToken);
+    const admin = await db.query(`
+      SELECT u.id AS user_id,u.email,s.id::text AS session_id,'admin'::text AS role,
+             NULL::integer AS linked_player_id,ARRAY[]::text[] AS providers
+      FROM public.admin_sessions s JOIN public.admin_users u ON u.id=s.admin_user_id
+      WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>NOW() AND u.is_active=true
+      LIMIT 1
+    `,[adminHash]);
+    if (admin.rows.length) {
+      await db.query('UPDATE public.admin_sessions SET last_seen_at=NOW() WHERE token_hash=$1',[adminHash]);
+      return admin.rows[0];
+    }
+  }
   if (!token || token.length > 200) return null;
   const tokenHash = hashToken(token);
   const result = await db.query(`
