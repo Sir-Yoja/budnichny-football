@@ -1179,6 +1179,26 @@ app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (r
   }
 });
 
+// Read match player statistics through the authenticated Beget API.
+app.get('/api/admin/games/:id/statistics', requireAuth, requireAdmin, async (req, res) => {
+  const gameId=Number(req.params.id);
+  if(!Number.isSafeInteger(gameId)||gameId<=0)return res.status(400).json({error:'invalid_game_id'});
+  try{
+    const game=await db.query('SELECT id FROM public.games WHERE id=$1',[gameId]);
+    if(!game.rows.length)return res.status(404).json({error:'game_not_found'});
+    const result=await db.query(`
+      SELECT id,game_id,game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper
+      FROM public.game_player_stats
+      WHERE game_id=$1
+      ORDER BY player_id
+    `,[gameId]);
+    res.json(result.rows);
+  }catch(error){
+    console.error('Match statistics read failed:',error.message);
+    res.status(500).json({error:'match_statistics_read_failed'});
+  }
+});
+
 // Atomic match score and player-statistics save.
 app.put('/api/admin/games/:id/statistics', requireAuth, requireAdmin, async (req, res) => {
   const gameId=Number(req.params.id);
