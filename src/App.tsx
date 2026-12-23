@@ -599,6 +599,16 @@ export default function App(){
       if(/email not confirmed/i.test(msg)) throw new Error('Email администратора не подтверждён в Supabase.');
       throw new Error(msg||'Не удалось войти в админку.');
     }
+    const accessToken=r.data?.session?.access_token;
+    if(!accessToken)throw new Error('Supabase не вернул токен авторизации.');
+    const appSession=await fetch('/api/auth/session',{
+      method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({access_token:accessToken})
+    });
+    const appSessionData=await appSession.json().catch(()=>({}));
+    if(!appSession.ok)throw new Error(appSessionData.error==='supabase_session_invalid'
+      ?'Не удалось подтвердить сессию на сервере Beget.'
+      :'Не удалось создать защищённую сессию Beget: '+(appSessionData.error||appSession.status));
     setSession(r.data?.session||null);setAdminVerified(false);
     const sent=await w.sb!.functions.invoke('admin-email-code',{body:{action:'send'}});
     if(sent.error||sent.data?.error)throw new Error(sent.data?.error||sent.error?.message||'Не удалось отправить код на Email.');
@@ -612,7 +622,11 @@ export default function App(){
     if(check.error||check.data!==true)throw new Error('Код принят, но база не подтвердила права администратора. Обнови страницу и попробуй снова.');
     setAdminVerified(true);setAdminView(true);setLoginOpen(false);await refresh();
   };
-  const logout=async()=>{await getEngine()?.sb?.auth.signOut();setSession(null);setAdminVerified(false);setAdminView(true);};
+  const logout=async()=>{
+    try{await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'});}catch{}
+    await getEngine()?.sb?.auth.signOut();
+    setSession(null);setAdminVerified(false);setAdminView(true);
+  };
   const addPlayer=async(name:string,position:string='',gk:boolean=false)=>{const w=getEngine(); const r=await w?.sb?.from('players').insert({name,position:position||null,is_goalkeeper:gk}).select().single(); if(r?.error)throw r.error; await refresh();setNewPlayerOpen(false);};
   const updatePlayer=async(p:any)=>{const w=getEngine();const r=await w?.sb?.from('players').update({name:p.name,position:p.position||null,is_goalkeeper:!!p.is_goalkeeper}).eq('id',p.id).select().single();if(r?.error)throw r.error;await refresh();setEditingPlayer(null);};
   const togglePlayerDebuff=async(playerId:number,enabled:boolean)=>{
