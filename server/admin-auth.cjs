@@ -87,7 +87,7 @@ function registerAdminAuth(app, db) {
         clearCookie(res);
         return res.status(503).json({error:'email_delivery_failed',message:'Не удалось отправить код подтверждения.'});
       }
-      return res.json({success:true,stage:'code',expires_in:300});
+      return res.json({success:true,stage:'code',expires_in:300,user:{id:user.id,email:user.email}});
     } catch (e) {
       console.error('New admin login failed:', e.message);
       return res.status(503).json({error:'admin_auth_unavailable',message:'Сервис входа временно недоступен.'});
