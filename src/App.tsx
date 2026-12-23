@@ -64,11 +64,7 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
   return date&&date<=today&&games.some((game:any)=>String(game.game_day_id)===String(row.game_day_id))?date:'';
  }).filter(Boolean))).sort();
  const dayDistance=(from:string,to:string)=>Math.floor((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000);
- const gapPenalty=(gapDays:number)=>{
-  let penalty=0;
-  for(let threshold=8;threshold<=gapDays;threshold+=8)penalty+=0.08;
-  return Number(penalty.toFixed(2));
- };
+
  const previousDates=dates.filter(date=>date<DEBUFF_START_DATE),activeDates=dates.filter(date=>date>=DEBUFF_START_DATE);
  let streakDays=previousDates.length,lastAttendanceDate=previousDates[previousDates.length-1]||'';
  if(activeDates.length){
