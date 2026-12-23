@@ -260,6 +260,30 @@ app.post('/api/auth/session', async (req, res) => {
   }
 });
 
+// Server-authoritative administrator status for the current Beget session.
+app.get('/api/auth/admin-status', requireAuth, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const isAdmin = req.auth.user_id === '888c101b-d99b-4e8c-8c68-ff0a7e61badd'
+    && String(req.auth.email || '').toLowerCase() === 'scribbl.40t@gmail.com';
+  if (!isAdmin) return res.json({ is_admin: false, verified: false });
+  try {
+    const verified = await db.query(`
+      SELECT verified_at
+      FROM public.admin_email_challenges
+      WHERE user_id = $1 AND session_id = $2
+        AND verified_at IS NOT NULL
+        AND verified_at > NOW() - INTERVAL '15 minutes'
+      ORDER BY verified_at DESC
+      LIMIT 1
+    `, [req.auth.user_id, req.auth.session_id]);
+    res.json({ is_admin: true, verified: verified.rows.length > 0,
+      verified_at: verified.rows[0]?.verified_at || null });
+  } catch (error) {
+    console.error('Administrator status lookup failed:', error.message);
+    res.status(500).json({ error: 'admin_status_lookup_failed' });
+  }
+});
+
 app.get('/api/auth/session', async (req, res) => {
   try {
     const token = getCookie(req, COOKIE_NAME);
