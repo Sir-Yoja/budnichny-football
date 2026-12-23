@@ -689,6 +689,25 @@ app.patch('/api/admin/game-days/:id/image', requireAuth, requireAdmin, async (re
   }catch(e){console.error('Game day image update failed:',e.message);res.status(500).json({error:'game_day_image_update_failed'});}
 });
 
+app.delete('/api/admin/game-days/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_game_day_id'});
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    const exists=await client.query('SELECT id FROM public.game_days WHERE id=$1 FOR UPDATE',[id]);
+    if(!exists.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'game_day_not_found'});}
+    await client.query('DELETE FROM public.game_player_stats WHERE game_day_id=$1',[id]);
+    await client.query('DELETE FROM public.game_day_players WHERE game_day_id=$1',[id]);
+    await client.query('DELETE FROM public.games WHERE game_day_id=$1',[id]);
+    await client.query('DELETE FROM public.teams WHERE game_day_id=$1',[id]);
+    await client.query('DELETE FROM public.game_days WHERE id=$1',[id]);
+    await client.query('COMMIT');
+    res.json({success:true,id});
+  }catch(e){await client.query('ROLLBACK');console.error('Game day deletion failed:',e.message);res.status(409).json({error:'game_day_delete_conflict'});}
+  finally{client.release();}
+});
+
 app.post('/api/admin/teams', requireAuth, requireAdmin, async (req, res) => {
   const { game_day_id, name, color, sort_order = 0 } = req.body || {};
   if (!Number.isSafeInteger(Number(game_day_id)) || Number(game_day_id) <= 0 ||
