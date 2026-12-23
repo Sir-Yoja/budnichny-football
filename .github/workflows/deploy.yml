@@ -110,6 +110,7 @@ jobs:
             npm ci --no-audit --no-fund
             npm install --no-save --package-lock=false --no-audit --no-fund sharp@0.34.5
             npm run build
+            sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_auth.sql
             touch server/.env
             chmod 600 server/.env
             if ! grep -qE "^ADMIN_CODE_PEPPER=.{32,}" server/.env; then
@@ -120,7 +121,15 @@ jobs:
             systemctl restart budnichny-football-api
             # The current Nginx site only proxies selected GET API paths.
             # Route every other /api/* endpoint to Express as well (login is POST).
-            python3 -c "from pathlib import Path; import re; paths=list(Path('/etc/nginx/sites-enabled').glob('*'))+list(Path('/etc/nginx/conf.d').glob('*.conf')); p=next((p for p in paths if p.is_file() and 'server_name 159.194.225.204 tvoi-bf.ru www.tvoi-bf.ru' in p.read_text()),None); assert p is not None, 'Nginx site not found'; s=p.read_text(); marker='# Budnichny Football API catch-all'; m=re.search(r'(server_name 159\\.194\\.225\\.204 tvoi-bf\\.ru www\\.tvoi-bf\\.ru;)',s); assert m is not None, 'server_name directive not found'; block='\\n    # Budnichny Football API catch-all\\n    location ^~ /api/ {\\n        proxy_pass http://127.0.0.1:3001;\\n        proxy_http_version 1.1;\\n        proxy_set_header Host tvoi-bf.ru;\\n    }\\n'; p.write_text(s if marker in s else s[:m.end()]+block+s[m.end():])"
+            if ! grep -q "Budnichny Football API catch-all" /etc/nginx/sites-enabled/*; then
+              sed -i '/server_name 159.194.225.204 tvoi-bf.ru www.tvoi-bf.ru;/a\\
+            # Budnichny Football API catch-all\\
+            location ^~ /api/ {\\
+                proxy_pass http://127.0.0.1:3001;\\
+                proxy_http_version 1.1;\\
+                proxy_set_header Host tvoi-bf.ru;\\
+            }' /etc/nginx/sites-enabled/*
+            fi
             nginx -t
             systemctl reload nginx
             healthy=false
