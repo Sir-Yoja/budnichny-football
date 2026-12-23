@@ -89,7 +89,7 @@ function registerAdminAuth(app, db) {
     try{
       const q=await db.query('SELECT id,username,password_salt,password_hash FROM public.admin_users WHERE lower(username)=lower($1) AND is_active=true LIMIT 1',[username]);
       const user=q.rows[0];
-      if(!user||!verifyPassword(password,user.password_salt,user.password_hash))return res.status(401).json({error:'invalid_credentials',message:'Неверный email или пароль.'});
+      if(!user||!verifyPassword(password,user.password_salt,user.password_hash))return res.status(401).json({error:'invalid_credentials',message:'Неверный логин или пароль.'});
       attempts.delete(ip);
       const old=cookie(req,COOKIE);if(old)await db.query('UPDATE public.admin_sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL',[sha(old)]);
       const token=crypto.randomBytes(32).toString('hex'), sessionId=crypto.randomUUID();
