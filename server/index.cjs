@@ -279,6 +279,52 @@ app.get('/api/league', async (req, res) => {
 /** Administrative endpoints: every route requires the owner account and a
  * verified, session-bound email challenge. No generic table access is exposed.
  */
+
+app.get('/api/admin/history', requireAuth, requireAdmin, async (req, res) => {
+  const section = req.query.section;
+  if (!['accounts','moderation'].includes(section)) {
+    return res.status(400).json({ error: 'invalid_history_section' });
+  }
+  try {
+    const result = await db.query(`
+      SELECT id, section, action, description, target, details, actor_email, created_at
+      FROM public.admin_action_history
+      WHERE section = $1
+      ORDER BY created_at DESC
+      LIMIT 100
+    `, [section]);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Admin history loading failed:', error.message);
+    res.status(500).json({ error: 'admin_history_loading_failed' });
+  }
+});
+
+app.post('/api/admin/history', requireAuth, requireAdmin, async (req, res) => {
+  const { section, action, description, target, details } = req.body || {};
+  if (!['accounts','moderation'].includes(section) ||
+      typeof action !== 'string' || !action.trim() || action.length > 100 ||
+      typeof description !== 'string' || !description.trim() || description.length > 1000 ||
+      (target != null && (typeof target !== 'string' || target.length > 300)) ||
+      (details != null && (typeof details !== 'object' || Array.isArray(details)))) {
+    return res.status(400).json({ error: 'invalid_admin_history_entry' });
+  }
+  try {
+    const result = await db.query(`
+      INSERT INTO public.admin_action_history
+        (section, action, description, target, details, actor_email)
+      VALUES ($1,$2,$3,$4,$5::jsonb,$6)
+      RETURNING id, section, action, description, target, details, actor_email, created_at
+    `, [section, action.trim(), description.trim(), target || null,
+         JSON.stringify(details || {}), req.auth.email || null]);
+    res.status(201).json(result.rows[0]);
+  } catch (error) {
+    console.error('Admin history write failed:', error.message);
+    res.status(500).json({ error: 'admin_history_write_failed' });
+  }
+});
+
 app.get('/api/admin/link-requests', requireAuth, requireAdmin, async (req, res) => {
   try {
     const result = await db.query(`
