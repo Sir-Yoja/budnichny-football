@@ -79,15 +79,15 @@ function registerAdminAuth(app, db) {
 
   app.post('/api/admin-auth/login', async (req,res)=>{
     res.setHeader('Cache-Control','no-store');
-    const username=String(req.body?.username||'').trim().toLowerCase(), password=req.body?.password;
-    if(!username||username.length>128||typeof password!=='string'||password.length<12||password.length>1024)
-      return res.status(400).json({error:'invalid_credentials',message:'Проверь логин и пароль (не менее 12 символов).'});
+    const email=String(req.body?.email||req.body?.username||'').trim().toLowerCase(), password=req.body?.password;
+    if(!email||email.length>254||!/^\S+@\S+\.\S+$/.test(email)||typeof password!=='string'||password.length<12||password.length>1024)
+      return res.status(400).json({error:'invalid_credentials',message:'Проверь почту и пароль (не менее 12 символов).'});
     const ip=req.ip||req.socket.remoteAddress||'unknown', now=Date.now();
     const recent=(attempts.get(ip)||[]).filter(t=>t>now-15*60*1000);
     if(recent.length>=8)return res.status(429).json({error:'rate_limited',message:'Слишком много попыток. Попробуй позже.'});
     recent.push(now);attempts.set(ip,recent);
     try{
-      const q=await db.query('SELECT id,username,password_salt,password_hash FROM public.admin_users WHERE lower(username)=lower($1) AND is_active=true LIMIT 1',[username]);
+      const q=await db.query('SELECT id,email,password_salt,password_hash FROM public.admin_users WHERE lower(email)=lower($1) AND is_active=true LIMIT 1',[email]);
       const user=q.rows[0];
       if(!user||!verifyPassword(password,user.password_salt,user.password_hash))return res.status(401).json({error:'invalid_credentials',message:'Неверный логин или пароль.'});
       attempts.delete(ip);
@@ -97,14 +97,14 @@ function registerAdminAuth(app, db) {
       setCookie(res,token);
       await db.query('DELETE FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2',[user.id,sessionId]);
       await db.query('INSERT INTO public.admin_login_codes(admin_user_id,session_id,code_hash,expires_at,verified_at) VALUES($1,$2,$3,now()+interval \'14 days\',now())',[user.id,sessionId,sha(crypto.randomBytes(32).toString('hex'))]);
-      return res.json({success:true,verified:true,user:{id:user.id,username:user.username}});
+      return res.json({success:true,verified:true,user:{id:user.id,username:user.email,email:user.email}});
     }catch(e){console.error('Admin password login failed:',e.message);clearCookie(res);return res.status(503).json({error:'admin_auth_unavailable',message:'Сервис входа временно недоступен.'});}
   });
 
   async function current(req) {
     const token = cookie(req, COOKIE);
     if (!token || token.length > 200) return null;
-    const q = await db.query(`SELECT u.id,u.username,s.id AS session_id
+    const q = await db.query(`SELECT u.id,u.email AS username,s.id AS session_id
       FROM public.admin_sessions s JOIN public.admin_users u ON u.id=s.admin_user_id
       WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.is_active=true LIMIT 1`, [sha(token)]);
     if (!q.rows[0]) return null;
