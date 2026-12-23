@@ -36,3 +36,8 @@ CREATE INDEX IF NOT EXISTS admin_login_codes_lookup_idx
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_users, public.admin_sessions, public.admin_login_codes TO bf_app;
 GRANT USAGE, SELECT ON SEQUENCE public.admin_login_codes_id_seq TO bf_app;
+
+ALTER TABLE public.admin_users
+  ADD COLUMN IF NOT EXISTS totp_secret_enc text,
+  ADD COLUMN IF NOT EXISTS totp_pending_secret_enc text,
+  ADD COLUMN IF NOT EXISTS backup_codes jsonb NOT NULL DEFAULT '[]'::jsonb;
