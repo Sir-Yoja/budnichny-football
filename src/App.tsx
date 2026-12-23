@@ -204,8 +204,7 @@ export default function App(){
       if(local?.authenticated&&local?.user){
         const user=local.user;
         setSession({user:{id:user.user_id||user.id,email:user.email,app_metadata:{providers:user.providers||[]},user_metadata:{}}});
-        const check=await apiRequest('/api/auth/admin-status');
-        const allowed=check?.is_admin===true&&check?.verified===true;
+        const allowed=local?.verified===true;
         setAdminVerified(allowed);
         const legacyButton=w.document?.getElementById('heroAdminBtn');
         legacyButton?.classList.toggle('admin-visible',allowed);
@@ -621,23 +620,19 @@ export default function App(){
     throw new Error('Модуль авторизации ещё не загрузился. Обновите страницу и попробуйте снова.');
   };
 
-  const login=async(email:string,password:string)=>{
-    const cleanEmail=email.trim();
-    if(!cleanEmail || !password) throw new Error('Введите email и пароль.');
-    const result=await apiPost('/api/admin-auth/login',{email:cleanEmail,password});
-    if(!result?.success||!result?.user?.id)throw new Error('Не удалось создать локальную сессию администратора.');
+  const login=async(username:string,password:string)=>{
+    const cleanUsername=username.trim();
+    if(!cleanUsername || !password) throw new Error('Введите логин и пароль.');
+    const result=await apiPost('/api/admin-auth/login',{username:cleanUsername,password});
+    if(!result?.success||!result?.user?.id||result?.verified!==true)throw new Error('Не удалось создать защищённую сессию администратора.');
     setSession({user:result.user});
-    setAdminVerified(false);
+    setAdminVerified(true);
+    setAdminView(true);
     setAdminSection('overview');
+    setTab('admin');
+    setLoginOpen(false);
+    await refresh();
     return result;
-  };
-  const verifyAdminCode=async(code:string)=>{
-    const result=await apiPost('/api/admin-auth/verify',{code});
-    const check=await apiRequest('/api/auth/admin-status');
-    if(check?.is_admin!==true||check?.verified!==true)throw new Error('Код принят, но сервер Beget не подтвердил права администратора.');
-    if(result?.backup_codes?.length){setAdminVerified(true);setAdminView(true);await refresh();}
-    else {setAdminVerified(true);setAdminView(true);setLoginOpen(false);await refresh();}
-    return result?.backup_codes||[];
   };
   const logout=async()=>{
     try{await fetch('/api/admin-auth/logout',{method:'POST',credentials:'same-origin'});}catch{}
@@ -706,6 +701,7 @@ export default function App(){
         <button className={tab==='home'?'active':''} onClick={()=>{setTab('home');setMenu(false)}}>Игровые дни</button>
         <button className={tab==='rating'?'active':''} onClick={()=>{setTab('rating');setMenu(false)}}>Рейтинг</button>
          <button className={tab==='account'?'active':''} onClick={()=>{setTab('account');setMenu(false)}}><CircleUserRound size={16}/> {session?'Кабинет':'Войти'}</button>
+        {!showAdminView&&<button onClick={()=>{setLoginOpen(true);setMenu(false)}}><Shield size={16}/> Администратор</button>}
         {showAdminView&&<button className={tab==='admin'?'active':''} onClick={()=>{setTab('admin');setMenu(false)}}><Shield size={16}/> Админка</button>}
       </nav>
       {adminVerified&&<div className="view-mode-switch" role="group" aria-label="Режим просмотра">
@@ -722,7 +718,7 @@ export default function App(){
       {tab==='admin' && showAdminView && <Admin session={session} verified={adminVerified} stats={stats} section={adminSection} setSection={setAdminSection} onLogin={()=>setLoginOpen(true)} onLogout={logout} players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} onAdd={()=>setNewPlayerOpen(true)} onEdit={setEditingPlayer} onDelete={deletePlayer} onOpenDay={openDay} onEditDay={openEdit} onQuickEntry={()=>setQuickEntryOpen(true)} onRefresh={refresh} onAddDay={openAddGameDay} onDeleteDay={deleteGameDay} engine={getEngine()}/>} 
     </main>
 
-    {loginOpen && <LoginModal onClose={()=>setLoginOpen(false)} onLogin={login} onVerify={verifyAdminCode}/>} 
+    {loginOpen && <LoginModal onClose={()=>setLoginOpen(false)} onLogin={login}/>} 
     {newPlayerOpen && <PlayerModal onClose={()=>setNewPlayerOpen(false)} onSave={addPlayer}/>}
     {newDayOpen && <CreateGameDayModal onClose={()=>setNewDayOpen(false)} onSaved={async(createdDay)=>{setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);setTab('home');await refresh();setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);}}/>}
     {editingPlayer && <PlayerModal player={editingPlayer} onClose={()=>setEditingPlayer(null)} onSave={updatePlayer}/>}
@@ -1465,37 +1461,18 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,en
   </div>;
 }
 
-function LoginModal({onClose,onLogin,onVerify}:{onClose:()=>void;onLogin:(e:string,p:string)=>Promise<any>;onVerify:(code:string)=>Promise<string[]>}){
-  const[e,setE]=useState(''),[p,setP]=useState(''),[code,setCode]=useState(''),[stage,setStage]=useState<'password'|'setup'|'totp'|'backup'>('password'),[secret,setSecret]=useState(''),[backup,setBackup]=useState<string[]>([]),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
-  const submit=async()=>{if(busy)return;setErr('');setBusy(true);try{const r=await onLogin(e,p);setSecret(r.secret||'');setStage(r.stage==='setup'?'setup':'totp');}catch(x:any){setErr(x?.message||'Не удалось войти в админку.')}finally{setBusy(false)}};
-  const verify=async()=>{if(busy)return;setErr('');setBusy(true);try{const codes=await onVerify(code);if(codes.length){setBackup(codes);setStage('backup')}else{onClose()}}catch(x:any){setErr(x?.message||'Не удалось подтвердить код.')}finally{setBusy(false)}};
-  const copySecret=()=>{void navigator.clipboard?.writeText(secret)};
-  return <div className="modal-backdrop" onMouseDown={x=>{if(x.target===x.currentTarget&&stage!=='backup')onClose()}}><div className="modal-card small">
-    {stage!=='backup'&&<button className="modal-x" onClick={onClose}><X/></button>}<div className="modal-icon"><Shield/></div><div className="eyebrow">АДМИНИСТРАТОР</div>
-    <h2>{stage==='password'?'Вход в панель':stage==='setup'?'Подключение Яндекс ID':stage==='totp'?'Подтверждение входа':'Резервные коды'}</h2>
-    {stage==='password'?<form onSubmit={x=>{x.preventDefault();submit()}}>
-      <label>Email<input value={e} onChange={x=>setE(x.target.value)} type="email" autoComplete="username" autoFocus placeholder="Email администратора"/></label>
-      <label>Пароль<input value={p} onChange={x=>setP(x.target.value)} type="password" autoComplete="current-password" placeholder="Введите пароль"/></label>
+function LoginModal({onClose,onLogin}:{onClose:()=>void;onLogin:(username:string,password:string)=>Promise<any>}){
+  const[username,setUsername]=useState(''),[password,setPassword]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
+  const submit=async()=>{if(busy)return;setErr('');setBusy(true);try{await onLogin(username,password);}catch(x:any){setErr(x?.message||'Не удалось войти в админку.')}finally{setBusy(false)}};
+  return <div className="modal-backdrop" onMouseDown={x=>{if(x.target===x.currentTarget)onClose()}}><div className="modal-card small">
+    <button className="modal-x" onClick={onClose}><X/></button><div className="modal-icon"><Shield/></div><div className="eyebrow">ЗАКРЫТЫЙ ДОСТУП</div>
+    <h2>Вход администратора</h2>
+    <form onSubmit={x=>{x.preventDefault();submit()}}>
+      <label>Логин<input value={username} onChange={x=>setUsername(x.target.value)} type="text" autoComplete="username" autoFocus placeholder="Логин администратора"/></label>
+      <label>Пароль<input value={password} onChange={x=>setPassword(x.target.value)} type="password" autoComplete="current-password" placeholder="Введите пароль"/></label>
       {err&&<div className="error">{err}</div>}
-      <button className="primary-btn full" type="submit" disabled={busy}>{busy?'Проверяю…':'Продолжить'}</button>
-    </form>:stage==='setup'?<form onSubmit={x=>{x.preventDefault();verify()}}>
-      <p>Открой Яндекс ID → Ключ → добавление стороннего сервиса. Введи название «Будничный футбол» и этот секретный ключ:</p>
-      <div style={{padding:'12px',borderRadius:10,background:'rgba(127,127,127,.12)',wordBreak:'break-all',fontWeight:700,letterSpacing:1}}>{secret}</div>
-      <button type="button" className="secondary-btn full" onClick={copySecret}>Скопировать секрет</button>
-      <p>Введи шестизначный код, который покажет приложение. Код меняется каждые 30 секунд.</p>
-      <label>Код из Яндекс ID<input value={code} onChange={x=>setCode(x.target.value.replace(/\D/g,'').slice(0,6))} inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="000000" maxLength={6}/></label>
-      {err&&<div className="error">{err}</div>}
-      <button className="primary-btn full" type="submit" disabled={busy||(stage==='setup'?code.length!==6:!(code.length===6||code.length===10))}>{busy?'Проверяю…':'Подключить аутентификатор'}</button>
-    </form>:stage==='totp'?<form onSubmit={x=>{x.preventDefault();verify()}}>
-      <p>Открой Яндекс ID → Ключ и введи текущий шестизначный код для «Будничный футбол».</p>
-      <label>Код из приложения или резервный код<input value={code} onChange={x=>setCode(x.target.value.replace(/\D/g,'').slice(0,6))} inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="000000" maxLength={6}/></label>
-      {err&&<div className="error">{err}</div>}
-      <button className="primary-btn full" type="submit" disabled={busy||code.length!==6}>{busy?'Проверяю…':'Подтвердить и открыть админку'}</button>
-    </form>:<div>
-      <p>Аутентификатор подключён. Сохрани эти резервные коды в надёжном месте. Каждый код можно использовать только один раз.</p>
-      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,padding:12,background:'rgba(127,127,127,.12)',borderRadius:10,fontFamily:'monospace'}}>{backup.map(x=><div key={x}>{x}</div>)}</div>
-      <button className="primary-btn full" onClick={onClose}>Я сохранил коды</button>
-    </div>}
+      <button className="primary-btn full" type="submit" disabled={busy||!username.trim()||!password}>{busy?'Входим…':'Войти'}</button>
+    </form>
   </div></div>
 }
 
