@@ -110,5 +110,13 @@ jobs:
             npm run build
             systemctl restart budnichny-football-api
             systemctl reload nginx
-            curl -fsS -H "Host: tvoi-bf.ru" http://127.0.0.1/api/health
+            for attempt in $(seq 1 15); do
+              if curl -fsS -H "Host: tvoi-bf.ru" http://127.0.0.1/api/health; then
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "API health check failed after restart"
+            journalctl -u budnichny-football-api -n 40 --no-pager
+            exit 1
           '
