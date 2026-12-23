@@ -73,7 +73,7 @@ function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-async function loadSessionUser(token) {
+async function loadSessionUser(token, adminToken = null) {
   if (!token || token.length > 200) return null;
   const tokenHash = hashToken(token);
   const result = await db.query(`
@@ -109,20 +109,15 @@ async function loadSessionUser(token) {
 
 async function requireAdmin(req, res, next) {
   try {
-    const token = getCookie(req, COOKIE_NAME);
-    if (!req.auth || req.auth.user_id !== '888c101b-d99b-4e8c-8c68-ff0a7e61badd' || !token) {
-      return res.status(403).json({ error: 'admin_required' });
-    }
+    const token = getCookie(req, 'bf_admin_session');
+    if (!req.auth || !token) return res.status(403).json({ error: 'admin_required' });
     const sessionId = req.auth.session_id;
     if (!sessionId) return res.status(403).json({ error: 'admin_session_unavailable' });
     const verified = await db.query(`
-      SELECT 1
-      FROM public.admin_email_challenges
-      WHERE user_id = $1 AND session_id = $2
-        AND verified_at IS NOT NULL
-        AND verified_at > NOW() - INTERVAL '15 minutes'
-      ORDER BY verified_at DESC
-      LIMIT 1
+      SELECT 1 FROM public.admin_login_codes
+      WHERE admin_user_id=$1 AND session_id=$2
+        AND verified_at IS NOT NULL AND verified_at>NOW()-INTERVAL '15 minutes'
+      ORDER BY verified_at DESC LIMIT 1
     `, [req.auth.user_id, sessionId]);
     if (!verified.rows.length) return res.status(403).json({ error: 'admin_verification_required' });
     req.adminSessionId = sessionId;
@@ -135,7 +130,7 @@ async function requireAdmin(req, res, next) {
 async function requireAuth(req, res, next) {
   try {
     const token = getCookie(req, COOKIE_NAME);
-    const user = await loadSessionUser(token);
+    const user = await loadSessionUser(token, getCookie(req, 'bf_admin_session'));
     if (!user) {
       if (token) clearSessionCookie(res);
       return res.status(401).json({ error: 'authentication_required' });
@@ -211,68 +206,8 @@ app.get('/api/health', async (req, res) => {
 // Local email/password login for existing accounts. Password hashes are the existing
 // Supabase bcrypt hashes, verified locally in PostgreSQL; no request is sent to Supabase Auth.
 const adminLoginAttempts = new Map();
-app.post('/api/auth/login', async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const submittedEmail = String(req.body?.email || '').trim().toLowerCase();
-  const password = req.body?.password;
-  if (!submittedEmail || typeof password !== 'string' || password.length < 1 || password.length > 1024) {
-    return res.status(400).json({ error: 'invalid_credentials', message: 'Введите email и пароль.' });
-  }
-  const isAdminLogin = submittedEmail === ADMIN_LOGIN_EMAIL || submittedEmail === ADMIN_EMAIL;
-  const loginEmail = isAdminLogin ? ADMIN_LOGIN_EMAIL : submittedEmail;
-  const ip = String(req.socket.remoteAddress || 'unknown');
-  const now = Date.now();
-  const recentAttempts = (adminLoginAttempts.get(ip) || []).filter(time => time > now - 15 * 60 * 1000);
-  if (recentAttempts.length >= 10) {
-    return res.status(429).json({ error: 'login_rate_limited', message: 'Слишком много попыток. Попробуйте через 15 минут.' });
-  }
-  recentAttempts.push(now);
-  adminLoginAttempts.set(ip, recentAttempts);
-  try {
-    const login = await db.query(`
-      SELECT u.id, u.email,
-        COALESCE(u.raw_app_meta_data -> 'providers', '[]'::jsonb) AS providers
-      FROM auth.users u
-      WHERE lower(u.email) = lower($1)
-        AND ($2::uuid IS NULL OR u.id = $2::uuid)
-        AND u.encrypted_password IS NOT NULL
-        AND u.encrypted_password <> ''
-        AND extensions.crypt($3, u.encrypted_password) = u.encrypted_password
-      LIMIT 1
-    `, [loginEmail, isAdminLogin ? ADMIN_USER_ID : null, password]);
-    if (!login.rows.length) {
-      return res.status(401).json({ error: 'invalid_credentials', message: 'Неверный email или пароль.' });
-    }
-    adminLoginAttempts.delete(ip);
-    const user = login.rows[0];
-    const sessionId = crypto.randomUUID();
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000);
-    const oldToken = getCookie(req, COOKIE_NAME);
-    if (oldToken) {
-      await db.query('UPDATE public.app_sessions SET revoked_at=NOW() WHERE token_hash=$1 AND revoked_at IS NULL', [hashToken(oldToken)]);
-    }
-    await db.query(`
-      INSERT INTO public.app_sessions (token_hash,user_id,expires_at,session_id)
-      VALUES ($1,$2,$3,$4)
-      ON CONFLICT (session_id) DO UPDATE SET
-        token_hash=EXCLUDED.token_hash,user_id=EXCLUDED.user_id,
-        expires_at=EXCLUDED.expires_at,revoked_at=NULL,last_seen_at=NOW()
-    `, [hashToken(token), user.id, expiresAt, sessionId]);
-    res.setHeader('Set-Cookie',
-      `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS*86400}${COOKIE_SECURE?'; Secure':''}`);
-    res.json({ success: true, user: {
-      id: user.id,
-      email: user.email,
-      app_metadata: { providers: Array.isArray(user.providers) ? user.providers : [] },
-      user_metadata: {}
-    }});
-  } catch (error) {
-    console.error('Local email login failed:', error.message);
-    res.status(503).json({ error: 'local_admin_login_unavailable',
-      message: 'Локальная проверка пароля временно недоступна. Попробуйте позже.' });
-  }
-});
+// The administrator uses a fully independent Beget identity and session store.
+require('./admin-auth.cjs').registerAdminAuth(app, db);
 
 app.post('/api/auth/session', async (req, res) => {
   const accessToken = req.body?.access_token;
@@ -342,200 +277,20 @@ function createAdminCode() {
   return crypto.randomInt(0, 1000000).toString().padStart(6, '0');
 }
 
-app.post('/api/auth/admin-email-code', requireAuth, async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  if (req.auth.user_id !== ADMIN_USER_ID ||
-      String(req.auth.email || '').toLowerCase() !== ADMIN_LOGIN_EMAIL ||
-      !req.auth.session_id) {
-    return res.status(403).json({ error: 'admin_required' });
-  }
-  const action = req.body?.action;
-  if (action !== 'send' && action !== 'verify') {
-    return res.status(400).json({ error: 'invalid_action' });
-  }
-  if (action === 'send') {
-    const emailProvider = String(process.env.ADMIN_EMAIL_PROVIDER || 'resend').trim().toLowerCase();
-    const resendKey = process.env.RESEND_API_KEY;
-    const rusenderToken = process.env.RUSENDER_API_TOKEN;
-    const rusenderKeyId = String(process.env.RUSENDER_KEY_ID || '').trim();
-    const rusenderFromEmail = String(process.env.RUSENDER_FROM_EMAIL || 'no-reply@tvoi-bf.ru').trim();
-    const pepper = process.env.ADMIN_CODE_PEPPER;
-    const deliveryConfigured = emailProvider === 'rusender'
-      ? Boolean(rusenderToken && /^\d+$/.test(rusenderKeyId) && Number(rusenderKeyId) > 0 && rusenderFromEmail)
-      : emailProvider === 'resend' && Boolean(resendKey);
-    if (!deliveryConfigured || !pepper || pepper.length < 32) {
-      return res.status(503).json({ error: 'admin_email_not_configured',
-        message: 'На сервере Beget не настроена отправка кода администратора.' });
-    }
-    const code = createAdminCode();
-    const codeHash = adminCodeDigest(code);
-    const client = await db.connect();
-    let challengeId = null;
-    try {
-      await client.query('BEGIN');
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-        [req.auth.user_id + ':' + req.auth.session_id]);
-      const recent = await client.query(`
-        SELECT created_at FROM public.admin_email_challenges
-        WHERE user_id=$1 AND session_id=$2
-        ORDER BY created_at DESC LIMIT 1
-      `, [req.auth.user_id, req.auth.session_id]);
-      if (recent.rows[0] && new Date(recent.rows[0].created_at).getTime() > Date.now() - 60000) {
-        await client.query('ROLLBACK');
-        return res.status(429).json({ error: 'admin_code_cooldown',
-          message: 'Подожди минуту перед повторным запросом.' });
-      }
-      await client.query('DELETE FROM public.admin_email_challenges WHERE user_id=$1 AND session_id=$2',
-        [req.auth.user_id, req.auth.session_id]);
-      const inserted = await client.query(`
-        INSERT INTO public.admin_email_challenges(user_id,session_id,code_hash,expires_at,attempts)
-        VALUES($1,$2,$3,NOW()+INTERVAL '5 minutes',0) RETURNING id
-      `, [req.auth.user_id, req.auth.session_id, codeHash]);
-      challengeId = inserted.rows[0].id;
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK').catch(() => {});
-      console.error('Administrator challenge creation failed:', error.message);
-      return res.status(500).json({ error: 'admin_challenge_creation_failed' });
-    } finally {
-      client.release();
-    }
-    try {
-      const subject = 'Код входа в админку — Будничный футбол';
-      const textBody = 'Код: ' + code + '. Действует 5 минут.';
-      const response = emailProvider === 'rusender'
-        ? await fetch('https://api.rusender.ru/api/v1/external-mails/send/' + encodeURIComponent(rusenderKeyId), {
-            method: 'POST',
-            headers: {
-              Authorization: 'Bearer ' + rusenderToken,
-              'Content-Type': 'application/json',
-              Accept: 'application/json'
-            },
-            signal: AbortSignal.timeout(15000),
-            body: JSON.stringify({
-              idempotencyKey: 'bf-admin-code-' + String(challengeId),
-              mail: {
-                to: { email: ADMIN_EMAIL },
-                from: {
-                  email: rusenderFromEmail,
-                  name: process.env.RUSENDER_FROM_NAME || 'Budnichny Football'
-                },
-                subject,
-                text: textBody,
-                html: '<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;color:#17202a"><h2>Будничный футбол</h2><p>Код для входа в панель администратора:</p><div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:16px 0">' + code + '</div><p>Код действует 5 минут. Если вы не запрашивали вход, просто проигнорируйте это письмо.</p></div>'
-              }
-            })
-          })
-        : await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: { Authorization: 'Bearer ' + resendKey, 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(15000),
-            body: JSON.stringify({
-              from: process.env.RESEND_FROM_EMAIL || 'Budnichny Football <onboarding@resend.dev>',
-              to: [ADMIN_EMAIL],
-              subject,
-              text: textBody
-            })
-          });
-      if (!response.ok) {
-        const detail = await response.text().catch(() => '');
-        console.error('Administrator email delivery failed:', response.status, detail.slice(0, 300));
-        await db.query('DELETE FROM public.admin_email_challenges WHERE id=$1 AND user_id=$2 AND session_id=$3',
-          [challengeId, req.auth.user_id, req.auth.session_id]);
-        return res.status(502).json({ error: 'admin_email_delivery_failed',
-          message: 'Не удалось доставить письмо с кодом.' });
-      }
-      return res.json({ ok: true, expires_in: ADMIN_CODE_TTL_SECONDS });
-    } catch (error) {
-      console.error('Administrator email delivery failed:', error.message);
-      await db.query('DELETE FROM public.admin_email_challenges WHERE id=$1 AND user_id=$2 AND session_id=$3',
-        [challengeId, req.auth.user_id, req.auth.session_id]).catch(() => {});
-      return res.status(502).json({ error: 'admin_email_delivery_failed',
-        message: 'Не удалось доставить письмо с кодом.' });
-    }
-  }
-
-  const code = String(req.body?.code ?? '').trim();
-  if (!/^\\d{6}$/.test(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'Введите шестизначный код.' });
-  }
-  let codeHash;
-  try { codeHash = adminCodeDigest(code); }
-  catch {
-    return res.status(503).json({ error: 'admin_email_not_configured',
-      message: 'На сервере Beget не настроена проверка кода администратора.' });
-  }
-  const client = await db.connect();
+app.get('/api/auth/admin-status', requireAuth, async (req,res)=>{
+  res.setHeader('Cache-Control','no-store');
   try {
-    await client.query('BEGIN');
-    const challenge = await client.query(`
-      SELECT id,code_hash,expires_at,attempts,verified_at
-      FROM public.admin_email_challenges
-      WHERE user_id=$1 AND session_id=$2
-      ORDER BY created_at DESC LIMIT 1 FOR UPDATE
-    `, [req.auth.user_id, req.auth.session_id]);
-    const row = challenge.rows[0];
-    if (!row || row.verified_at || new Date(row.expires_at).getTime() <= Date.now()) {
-      await client.query('COMMIT');
-      return res.status(400).json({ error: 'admin_code_expired',
-        message: 'Код недействителен или истёк. Запроси новый.' });
-    }
-    if (Number(row.attempts) >= 5) {
-      await client.query('COMMIT');
-      return res.status(429).json({ error: 'admin_code_locked',
-        message: 'Слишком много попыток. Запроси новый код.' });
-    }
-    if (row.code_hash !== codeHash) {
-      await client.query('UPDATE public.admin_email_challenges SET attempts=attempts+1 WHERE id=$1', [row.id]);
-      await client.query('COMMIT');
-      return res.status(400).json({ error: 'admin_code_invalid', message: 'Неверный код.' });
-    }
-    const verified = await client.query(`
-      UPDATE public.admin_email_challenges SET verified_at=NOW()
-      WHERE id=$1 AND verified_at IS NULL RETURNING verified_at
-    `, [row.id]);
-    if (!verified.rows.length) {
-      await client.query('COMMIT');
-      return res.status(400).json({ error: 'admin_code_expired', message: 'Код уже использован.' });
-    }
-    await client.query('COMMIT');
-    return res.json({ ok: true, admin_session_seconds: 900 });
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
-    console.error('Administrator challenge verification failed:', error.message);
-    return res.status(500).json({ error: 'admin_code_verification_failed' });
-  } finally {
-    client.release();
-  }
-});
-
-app.get('/api/auth/admin-status', requireAuth, async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const isAdmin = req.auth.user_id === '888c101b-d99b-4e8c-8c68-ff0a7e61badd'
-    && String(req.auth.email || '').toLowerCase() === ADMIN_LOGIN_EMAIL;
-  if (!isAdmin) return res.json({ is_admin: false, verified: false });
-  try {
-    const verified = await db.query(`
-      SELECT verified_at
-      FROM public.admin_email_challenges
-      WHERE user_id = $1 AND session_id = $2
-        AND verified_at IS NOT NULL
-        AND verified_at > NOW() - INTERVAL '15 minutes'
-      ORDER BY verified_at DESC
-      LIMIT 1
-    `, [req.auth.user_id, req.auth.session_id]);
-    res.json({ is_admin: true, verified: verified.rows.length > 0,
-      verified_at: verified.rows[0]?.verified_at || null });
-  } catch (error) {
-    console.error('Administrator status lookup failed:', error.message);
-    res.status(500).json({ error: 'admin_status_lookup_failed' });
-  }
+    const verified=await db.query(`SELECT 1 FROM public.admin_login_codes
+      WHERE admin_user_id=$1 AND session_id=$2 AND verified_at>NOW()-INTERVAL '15 minutes'
+      ORDER BY verified_at DESC LIMIT 1`,[req.auth.user_id,req.auth.session_id]);
+    res.json({is_admin:true,verified:verified.rows.length>0});
+  } catch(e) { res.status(500).json({error:'admin_status_lookup_failed'}); }
 });
 
 app.get('/api/auth/session', async (req, res) => {
   try {
     const token = getCookie(req, COOKIE_NAME);
-    const user = await loadSessionUser(token);
+    const user = await loadSessionUser(token, getCookie(req, 'bf_admin_session'));
 
     if (!user) {
       if (token) clearSessionCookie(res);
@@ -1992,25 +1747,12 @@ app.get('/api/account/link-requests', requireAuth, async (req, res) => {
 });
 
 // Завершение сессии
-app.post('/api/auth/logout', async (req, res) => {
-  try {
-    const token = getCookie(req, COOKIE_NAME);
-
-    if (token && token.length <= 200) {
-      await db.query(
-        `UPDATE public.app_sessions
-         SET revoked_at = NOW()
-         WHERE token_hash = $1 AND revoked_at IS NULL`,
-        [hashToken(token)]
-      );
-    }
-
-    clearSessionCookie(res);
-    res.json({ success: true });
-  } catch (error) {
-    console.error('Logout failed:', error.message);
-    res.status(500).json({ error: 'Logout failed' });
-  }
+app.post('/api/auth/logout', async(req,res)=>{
+  const token=getCookie(req,'bf_admin_session');
+  if(token) await db.query('UPDATE public.admin_sessions SET revoked_at=NOW() WHERE token_hash=$1',[hashToken(token)]).catch(()=>{});
+  clearSessionCookie(res);
+  res.setHeader('Set-Cookie','bf_admin_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'+(COOKIE_SECURE?'; Secure':''));
+  res.json({success:true});
 });
 
 // Универсальные маршруты /api/:table намеренно удалены:
