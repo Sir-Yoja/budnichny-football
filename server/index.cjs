@@ -557,7 +557,7 @@ app.patch('/api/admin/players/:id', requireAuth, requireAdmin, async (req, res) 
       (is_goalkeeper !== undefined && typeof is_goalkeeper !== 'boolean') ||
       (debuff_enabled !== undefined && typeof debuff_enabled !== 'boolean') ||
       (debuff_amount !== undefined && (!Number.isFinite(Number(debuff_amount)) || Number(debuff_amount) < 0 || Number(debuff_amount) > 10)) ||
-      (cancelled_absence_dates !== undefined && (!Array.isArray(cancelled_absence_dates) || cancelled_absence_dates.some(x => typeof x !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(x))))) {
+      (cancelled_absence_dates !== undefined && (!Array.isArray(cancelled_absence_dates) || cancelled_absence_dates.some(x => typeof x !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x))))) {
     return res.status(400).json({ error: 'invalid_player_update' });
   }
   try {
@@ -597,7 +597,7 @@ app.delete('/api/admin/players/:id', requireAuth, requireAdmin, async (req, res)
 
 app.post('/api/admin/game-days', requireAuth, requireAdmin, async (req, res) => {
   const { game_date, game_time, place, notes } = req.body || {};
-  if (typeof game_date !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(game_date) ||
+  if (typeof game_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(game_date) ||
       (game_time != null && typeof game_time !== 'string') ||
       (place != null && typeof place !== 'string') || (notes != null && typeof notes !== 'string')) {
     return res.status(400).json({ error: 'invalid_game_day' });
@@ -619,7 +619,7 @@ app.patch('/api/admin/game-days/:id', requireAuth, requireAdmin, async (req, res
   const id = Number(req.params.id);
   const { game_date, game_time, place, notes } = req.body || {};
   if (!Number.isSafeInteger(id) || id <= 0 ||
-      (game_date !== undefined && (typeof game_date !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(game_date))) ||
+      (game_date !== undefined && (typeof game_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(game_date))) ||
       (game_time !== undefined && game_time !== null && typeof game_time !== 'string') ||
       (place !== undefined && place !== null && typeof place !== 'string') ||
       (notes !== undefined && notes !== null && typeof notes !== 'string')) {
