@@ -527,6 +527,161 @@ app.patch('/api/admin/games/:id/score', requireAuth, requireAdmin, async (req, r
   res.json(result.rows[0]);
 });
 
+// Explicit administrator CRUD for core league data.
+app.post('/api/admin/players', requireAuth, requireAdmin, async (req, res) => {
+  const { name, position, is_goalkeeper = false } = req.body || {};
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 100 ||
+      (position != null && (typeof position !== 'string' || position.length > 100)) ||
+      typeof is_goalkeeper !== 'boolean') {
+    return res.status(400).json({ error: 'invalid_player' });
+  }
+  try {
+    const result = await db.query(`
+      INSERT INTO public.players (name, position, is_goalkeeper)
+      VALUES ($1,$2,$3)
+      RETURNING id,name,position,photo_url,created_at,is_goalkeeper,debuff_enabled,debuff_amount,cancelled_absence_dates
+    `, [name.trim(), position?.trim() || null, is_goalkeeper]);
+    res.status(201).json(result.rows[0]);
+  } catch (error) {
+    console.error('Player creation failed:', error.message);
+    res.status(500).json({ error: 'player_creation_failed' });
+  }
+});
+
+app.patch('/api/admin/players/:id', requireAuth, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const { name, position, is_goalkeeper, debuff_enabled, debuff_amount, cancelled_absence_dates } = req.body || {};
+  if (!Number.isSafeInteger(id) || id <= 0 ||
+      (name !== undefined && (typeof name !== 'string' || !name.trim() || name.trim().length > 100)) ||
+      (position !== undefined && position !== null && typeof position !== 'string') ||
+      (is_goalkeeper !== undefined && typeof is_goalkeeper !== 'boolean') ||
+      (debuff_enabled !== undefined && typeof debuff_enabled !== 'boolean') ||
+      (debuff_amount !== undefined && (!Number.isFinite(Number(debuff_amount)) || Number(debuff_amount) < 0 || Number(debuff_amount) > 10)) ||
+      (cancelled_absence_dates !== undefined && (!Array.isArray(cancelled_absence_dates) || cancelled_absence_dates.some(x => typeof x !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(x))))) {
+    return res.status(400).json({ error: 'invalid_player_update' });
+  }
+  try {
+    const result = await db.query(`
+      UPDATE public.players SET
+        name=COALESCE($2,name),
+        position=CASE WHEN $3::boolean THEN $4 ELSE position END,
+        is_goalkeeper=COALESCE($5,is_goalkeeper),
+        debuff_enabled=COALESCE($6,debuff_enabled),
+        debuff_amount=COALESCE($7,debuff_amount),
+        cancelled_absence_dates=COALESCE($8::date[],cancelled_absence_dates)
+      WHERE id=$1
+      RETURNING id,name,position,photo_url,created_at,is_goalkeeper,debuff_enabled,debuff_amount,cancelled_absence_dates
+    `, [id, name?.trim() ?? null, position !== undefined, position ?? null, is_goalkeeper ?? null,
+         debuff_enabled ?? null, debuff_amount === undefined ? null : Number(debuff_amount),
+         cancelled_absence_dates ?? null]);
+    if (!result.rows.length) return res.status(404).json({ error: 'player_not_found' });
+    res.json(result.rows[0]);
+  } catch (error) {
+    console.error('Player update failed:', error.message);
+    res.status(500).json({ error: 'player_update_failed' });
+  }
+});
+
+app.delete('/api/admin/players/:id', requireAuth, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'invalid_player_id' });
+  try {
+    const result = await db.query('DELETE FROM public.players WHERE id=$1 RETURNING id', [id]);
+    if (!result.rows.length) return res.status(404).json({ error: 'player_not_found' });
+    res.json({ success: true, id: result.rows[0].id });
+  } catch (error) {
+    console.error('Player deletion failed:', error.message);
+    res.status(409).json({ error: 'player_delete_conflict' });
+  }
+});
+
+app.post('/api/admin/game-days', requireAuth, requireAdmin, async (req, res) => {
+  const { game_date, game_time, place, notes } = req.body || {};
+  if (typeof game_date !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(game_date) ||
+      (game_time != null && typeof game_time !== 'string') ||
+      (place != null && typeof place !== 'string') || (notes != null && typeof notes !== 'string')) {
+    return res.status(400).json({ error: 'invalid_game_day' });
+  }
+  try {
+    const result = await db.query(`
+      INSERT INTO public.game_days (game_date,game_time,place,notes)
+      VALUES ($1,$2,$3,$4)
+      RETURNING id,game_date,game_time,place,notes,created_at,image_url,image_path
+    `, [game_date, game_time || null, place || null, notes || null]);
+    res.status(201).json(result.rows[0]);
+  } catch (error) {
+    console.error('Game day creation failed:', error.message);
+    res.status(500).json({ error: 'game_day_creation_failed' });
+  }
+});
+
+app.patch('/api/admin/game-days/:id', requireAuth, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const { game_date, game_time, place, notes } = req.body || {};
+  if (!Number.isSafeInteger(id) || id <= 0 ||
+      (game_date !== undefined && (typeof game_date !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(game_date))) ||
+      (game_time !== undefined && game_time !== null && typeof game_time !== 'string') ||
+      (place !== undefined && place !== null && typeof place !== 'string') ||
+      (notes !== undefined && notes !== null && typeof notes !== 'string')) {
+    return res.status(400).json({ error: 'invalid_game_day_update' });
+  }
+  try {
+    const result = await db.query(`
+      UPDATE public.game_days SET game_date=COALESCE($2,game_date),
+        game_time=CASE WHEN $3::boolean THEN $4 ELSE game_time END,
+        place=CASE WHEN $5::boolean THEN $6 ELSE place END,
+        notes=CASE WHEN $7::boolean THEN $8 ELSE notes END
+      WHERE id=$1
+      RETURNING id,game_date,game_time,place,notes,created_at,image_url,image_path
+    `, [id,game_date ?? null,game_time !== undefined,game_time ?? null,
+         place !== undefined,place ?? null,notes !== undefined,notes ?? null]);
+    if (!result.rows.length) return res.status(404).json({ error: 'game_day_not_found' });
+    res.json(result.rows[0]);
+  } catch (error) {
+    console.error('Game day update failed:', error.message);
+    res.status(500).json({ error: 'game_day_update_failed' });
+  }
+});
+
+app.post('/api/admin/teams', requireAuth, requireAdmin, async (req, res) => {
+  const { game_day_id, name, color, sort_order = 0 } = req.body || {};
+  if (!Number.isSafeInteger(Number(game_day_id)) || Number(game_day_id) <= 0 ||
+      typeof name !== 'string' || !name.trim() || name.trim().length > 80 ||
+      (color != null && typeof color !== 'string') || !Number.isFinite(Number(sort_order))) {
+    return res.status(400).json({ error: 'invalid_team' });
+  }
+  try {
+    const result = await db.query(`
+      INSERT INTO public.teams (game_day_id,name,color,sort_order)
+      VALUES ($1,$2,$3,$4)
+      RETURNING id,game_day_id,name,color,sort_order,created_at
+    `, [Number(game_day_id),name.trim(),color || null,Number(sort_order)]);
+    res.status(201).json(result.rows[0]);
+  } catch (error) {
+    console.error('Team creation failed:', error.message);
+    res.status(500).json({ error: 'team_creation_failed' });
+  }
+});
+
+app.post('/api/admin/games', requireAuth, requireAdmin, async (req, res) => {
+  const { game_day_id, team_a_id, team_b_id, score_a = 0, score_b = 0, game_order = 0 } = req.body || {};
+  const ints=[game_day_id,team_a_id,team_b_id,score_a,score_b,game_order].map(Number);
+  if (ints.some(x => !Number.isSafeInteger(x) || x < 0) || ints[0] < 1 || ints[1] < 1 || ints[2] < 1 || ints[1] === ints[2]) {
+    return res.status(400).json({ error: 'invalid_game' });
+  }
+  try {
+    const result = await db.query(`
+      INSERT INTO public.games (game_day_id,team_a_id,team_b_id,score_a,score_b,game_order)
+      VALUES ($1,$2,$3,$4,$5,$6)
+      RETURNING id,game_day_id,team_a_id,team_b_id,score_a,score_b,game_order,created_at
+    `, ints);
+    res.status(201).json(result.rows[0]);
+  } catch (error) {
+    console.error('Game creation failed:', error.message);
+    res.status(500).json({ error: 'game_creation_failed' });
+  }
+});
+
 app.get('/api/account', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
