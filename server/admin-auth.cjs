@@ -79,15 +79,15 @@ function registerAdminAuth(app, db) {
 
   app.post('/api/admin-auth/login', async (req,res)=>{
     res.setHeader('Cache-Control','no-store');
-    const email=String(req.body?.email||'').trim().toLowerCase(), password=req.body?.password;
-    if(!email||typeof password!=='string'||password.length<12||password.length>1024)
-      return res.status(400).json({error:'invalid_credentials',message:'Проверь email и пароль (не менее 12 символов).'});
+    const username=String(req.body?.username||'').trim().toLowerCase(), password=req.body?.password;
+    if(!username||username.length>128||typeof password!=='string'||password.length<12||password.length>1024)
+      return res.status(400).json({error:'invalid_credentials',message:'Проверь логин и пароль (не менее 12 символов).'});
     const ip=req.ip||req.socket.remoteAddress||'unknown', now=Date.now();
     const recent=(attempts.get(ip)||[]).filter(t=>t>now-15*60*1000);
     if(recent.length>=8)return res.status(429).json({error:'rate_limited',message:'Слишком много попыток. Попробуй позже.'});
     recent.push(now);attempts.set(ip,recent);
     try{
-      const q=await db.query('SELECT id,email,password_salt,password_hash,totp_secret_enc,totp_pending_secret_enc FROM public.admin_users WHERE lower(email)=lower($1) AND is_active=true LIMIT 1',[email]);
+      const q=await db.query('SELECT id,username,password_salt,password_hash FROM public.admin_users WHERE lower(username)=lower($1) AND is_active=true LIMIT 1',[username]);
       const user=q.rows[0];
       if(!user||!verifyPassword(password,user.password_salt,user.password_hash))return res.status(401).json({error:'invalid_credentials',message:'Неверный email или пароль.'});
       attempts.delete(ip);
@@ -96,23 +96,15 @@ function registerAdminAuth(app, db) {
       await db.query('INSERT INTO public.admin_sessions(id,admin_user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval \'14 days\')',[sessionId,user.id,sha(token)]);
       setCookie(res,token);
       await db.query('DELETE FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2',[user.id,sessionId]);
-      await db.query('INSERT INTO public.admin_login_codes(admin_user_id,session_id,code_hash,expires_at) VALUES($1,$2,$3,now()+interval \'10 minutes\')',[user.id,sessionId,sha(crypto.randomBytes(32).toString('hex'))]);
-      if(user.totp_secret_enc){
-        return res.json({success:true,stage:'totp',user:{id:user.id,email:user.email}});
-      }
-      let secret;
-      if(user.totp_pending_secret_enc)secret=decryptSecret(user.totp_pending_secret_enc);
-      else {secret=base32Encode(crypto.randomBytes(20));await db.query('UPDATE public.admin_users SET totp_pending_secret_enc=$2 WHERE id=$1',[user.id,encryptSecret(secret)]);}
-      const issuer='Budnichny Football', label=encodeURIComponent(issuer+':'+user.email);
-      const otpauth='otpauth://totp/'+label+'?secret='+secret+'&issuer='+encodeURIComponent(issuer)+'&algorithm=SHA1&digits=6&period=30';
-      return res.json({success:true,stage:'setup',secret,otpauth,user:{id:user.id,email:user.email}});
+      await db.query('INSERT INTO public.admin_login_codes(admin_user_id,session_id,code_hash,expires_at,verified_at) VALUES($1,$2,$3,now()+interval \'14 days\',now())',[user.id,sessionId,sha(crypto.randomBytes(32).toString('hex'))]);
+      return res.json({success:true,verified:true,user:{id:user.id,username:user.username}});
     }catch(e){console.error('Admin password login failed:',e.message);clearCookie(res);return res.status(503).json({error:'admin_auth_unavailable',message:'Сервис входа временно недоступен.'});}
   });
 
   async function current(req) {
     const token = cookie(req, COOKIE);
     if (!token || token.length > 200) return null;
-    const q = await db.query(`SELECT u.id,u.email,s.id AS session_id
+    const q = await db.query(`SELECT u.id,u.username,s.id AS session_id
       FROM public.admin_sessions s JOIN public.admin_users u ON u.id=s.admin_user_id
       WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.is_active=true LIMIT 1`, [sha(token)]);
     if (!q.rows[0]) return null;
@@ -155,8 +147,8 @@ function registerAdminAuth(app, db) {
     try {
       const user=await current(req);
       if(!user) return res.json({authenticated:false,verified:false});
-      const v=await db.query('SELECT 1 FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2 AND verified_at>now()-interval \'15 minutes\' ORDER BY verified_at DESC LIMIT 1',[user.id,user.session_id]);
-      return res.json({authenticated:true,verified:v.rows.length>0,user:{id:user.id,email:user.email}});
+      const v=await db.query('SELECT 1 FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2 AND verified_at>now()-interval \'14 days\' ORDER BY verified_at DESC LIMIT 1',[user.id,user.session_id]);
+      return res.json({authenticated:true,verified:v.rows.length>0,user:{id:user.id,username:user.username}});
     } catch(e) { return res.status(500).json({error:'session_check_failed'}); }
   });
   app.post('/api/admin-auth/logout', async(req,res)=>{
