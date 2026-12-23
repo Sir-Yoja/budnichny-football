@@ -1358,7 +1358,6 @@ async function uploadGameDayImage(dayId,file,oldPath=null){
     });
     const result=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(result.error||'Не удалось загрузить изображение.');
-    if(oldPath)await removeGameDayImage(oldPath);
     return {path:result.path,url:result.fullPath};
   }catch(error){showError(error);return null;}
 }
@@ -1369,6 +1368,21 @@ async function removeGameDayImage(path){
   if(!filename)return;
   const response=await fetch('/api/admin/storage/game-day-images/'+encodeURIComponent(filename),{method:'DELETE',credentials:'same-origin'});
   if(!response.ok&&response.status!==404){const result=await response.json().catch(()=>({}));throw new Error(result.error||'Не удалось удалить изображение.');}
+}
+
+async function setGameDayImage(dayId,uploaded,oldPath=null){
+  const response=await fetch('/api/admin/game-days/'+encodeURIComponent(dayId)+'/image',{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({image_path:uploaded.path})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error||'Не удалось сохранить изображение игрового дня.');
+  if(oldPath&&oldPath!==uploaded.path)await removeGameDayImage(oldPath);
+  return result;
+}
+
+async function clearGameDayImage(dayId,oldPath=null){
+  const response=await fetch('/api/admin/game-days/'+encodeURIComponent(dayId)+'/image',{method:'DELETE',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({image_path:oldPath||''})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error||'Не удалось удалить изображение игрового дня.');
+  return result;
 }
 
 function closeModal(){$('#modal').classList.add('hidden')}$('#modal').onclick=e=>{e.stopPropagation()};
@@ -1425,8 +1439,7 @@ async function saveDay(e){
     if(imageFile){
       const uploaded=await uploadGameDayImage(dayId,imageFile);
       if(uploaded){
-        const ur=await sb.from('game_days').update({image_url:uploaded.url,image_path:uploaded.path}).eq('id',dayId);
-        if(ur.error){await removeGameDayImage(uploaded.path);throw ur.error;}
+        await setGameDayImage(dayId,uploaded);
       }
     }
     alert('Игровой день сохранён');
@@ -1854,8 +1867,8 @@ async function saveEditDay(){
     if(rows.length){r=await sb.from('game_day_players').upsert(rows,{onConflict:'game_day_id,player_id'});if(r.error)throw r.error;}
     const selected=new Set(rows.map(x=>String(x.player_id)));const removed=dailyRowsBefore.filter(x=>!selected.has(String(x.player_id))).map(x=>x.player_id);if(removed.length){r=await sb.from('game_day_players').delete().eq('game_day_id',id).in('player_id',removed);if(r.error)throw r.error;}
     const removeImage=$('#ed-remove-image')?.checked;const imageFile=$('#ed-image')?.files?.[0];
-    if(removeImage&&dImagePathForEdit){await removeGameDayImage(dImagePathForEdit);r=await sb.from('game_days').update({image_url:null,image_path:null}).eq('id',id);if(r.error)throw r.error;dImagePathForEdit=null;}
-    if(imageFile){const uploaded=await uploadGameDayImage(id,imageFile,dImagePathForEdit);if(uploaded){r=await sb.from('game_days').update({image_url:uploaded.url,image_path:uploaded.path}).eq('id',id);if(r.error){await removeGameDayImage(uploaded.path);throw r.error;}dImagePathForEdit=uploaded.path;}}
+    if(removeImage&&dImagePathForEdit){await clearGameDayImage(id,dImagePathForEdit);dImagePathForEdit=null;}
+    if(imageFile){const uploaded=await uploadGameDayImage(id,imageFile,dImagePathForEdit);if(uploaded){await setGameDayImage(id,uploaded,dImagePathForEdit);dImagePathForEdit=uploaded.path;}}
     await loadPlayers();await loadDays();renderPlayers();closeModal();alert('Изменения сохранены.');openDay(id);
   }catch(e){showError(e);}
 }
