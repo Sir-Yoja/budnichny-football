@@ -623,7 +623,6 @@ export default function App(){
     setAdminSection('overview');
   };
   const verifyAdminCode=async(code:string)=>{
-    const w=await waitForEngine();
     await apiPost('/api/auth/admin-email-code',{action:'verify',code});
     const check=await apiRequest('/api/auth/admin-status');
     if(check?.is_admin!==true||check?.verified!==true)throw new Error('Код принят, но сервер Beget не подтвердил права администратора. Обнови страницу и попробуй снова.');
