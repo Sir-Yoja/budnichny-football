@@ -202,7 +202,7 @@ app.post('/api/auth/session', async (req, res) => {
     return res.status(400).json({ error: 'invalid_access_token' });
   }
   const supabaseUrl = (process.env.SUPABASE_URL || 'https://hucunqgqsspwjcvozzll.supabase.co').replace(/\/$/, '');
-  const supabaseKey = process.env.SUPABASE_ANON_KEY;
+  const supabaseKey = process.env.SUPABASE_ANON_KEY || req.body?.supabase_key;
   if (!supabaseKey) return res.status(503).json({ error: 'supabase_auth_bridge_not_configured' });
   try {
     const verified = await fetch(supabaseUrl + '/auth/v1/user', {
