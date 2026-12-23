@@ -200,7 +200,7 @@ export default function App(){
       setPlayers([...loadedPlayers]);
     }catch(error){console.warn('Не удалось обновить эффекты посещаемости через Beget API:',error);}
     try{
-      const local=await apiRequest('/api/auth/session');
+      const local=await apiRequest('/api/admin-auth/session');
       if(local?.authenticated&&local?.user){
         const user=local.user;
         setSession({user:{id:user.user_id||user.id,email:user.email,app_metadata:{providers:user.providers||[]},user_metadata:{}}});
@@ -624,21 +624,21 @@ export default function App(){
   const login=async(email:string,password:string)=>{
     const cleanEmail=email.trim();
     if(!cleanEmail || !password) throw new Error('Введите email и пароль.');
-    const result=await apiPost('/api/auth/login',{email:cleanEmail,password});
+    const result=await apiPost('/api/admin-auth/login',{email:cleanEmail,password});
     if(!result?.success||!result?.user?.id)throw new Error('Не удалось создать локальную сессию администратора.');
     setSession({user:result.user});
     setAdminVerified(false);
-    await apiPost('/api/auth/admin-email-code',{action:'send'});
+    await Promise.resolve();
     setAdminSection('overview');
   };
   const verifyAdminCode=async(code:string)=>{
-    await apiPost('/api/auth/admin-email-code',{action:'verify',code});
+    await apiPost('/api/admin-auth/verify',{code});
     const check=await apiRequest('/api/auth/admin-status');
     if(check?.is_admin!==true||check?.verified!==true)throw new Error('Код принят, но сервер Beget не подтвердил права администратора. Обнови страницу и попробуй снова.');
     setAdminVerified(true);setAdminView(true);setLoginOpen(false);await refresh();
   };
   const logout=async()=>{
-    try{await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'});}catch{}
+    try{await fetch('/api/admin-auth/logout',{method:'POST',credentials:'same-origin'});}catch{}
     try{await getEngine()?.sb?.auth.signOut();}catch{}
     setSession(null);setAdminVerified(false);setAdminView(true);
   };
