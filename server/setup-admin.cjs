@@ -11,8 +11,8 @@ function ask(q){return new Promise(resolve=>rl.question(q,resolve));}
  try{
   const email=(process.env.ADMIN_LOGIN_EMAIL||process.env.ADMIN_EMAIL||process.env.ADMIN_LOGIN_USERNAME||'').trim().toLowerCase();
   if(!email||!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Set a valid ADMIN_LOGIN_EMAIL in server/.env first');
-  const password=await ask('New administrator password (minimum 12 characters): ');
-  if(password.length<12) throw new Error('Password must contain at least 12 characters');
+  const password=await ask('New administrator password (minimum 8 characters): ');
+  if(password.length<8) throw new Error('Password must contain at least 8 characters');
   const salt=crypto.randomBytes(16).toString('hex');
   const hash=crypto.scryptSync(password,salt,64).toString('hex');
   await db.query(`INSERT INTO public.admin_users(email,username,password_salt,password_hash)
