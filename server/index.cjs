@@ -1327,6 +1327,70 @@ app.delete('/api/admin/games/:id', requireAuth, requireAdmin, async (req,res)=>{
   }finally{client.release();}
 });
 
+app.post('/api/admin/game-days/:id/sync-stats', requireAuth, requireAdmin, async (req,res)=>{
+  const dayId=Number(req.params.id);
+  if(!Number.isSafeInteger(dayId)||dayId<=0)return res.status(400).json({error:'invalid_game_day_id'});
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    const games=await client.query(
+      'SELECT id,team_a_id,team_b_id FROM public.games WHERE game_day_id=$1 ORDER BY game_order,id',[dayId]);
+    if(!games.rows.length){await client.query('ROLLBACK');return res.json({synced:false,reason:'no_games'});}
+    const roster=await client.query(
+      'SELECT player_id,team_id,goalkeeper FROM public.game_day_players WHERE game_day_id=$1',[dayId]);
+    const stats=await client.query(
+      'SELECT game_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper FROM public.game_player_stats WHERE game_day_id=$1',[dayId]);
+    const rosterByTeam=new Map();
+    for(const row of roster.rows){
+      const teamId=Number(row.team_id);
+      if(!rosterByTeam.has(teamId))rosterByTeam.set(teamId,[]);
+      rosterByTeam.get(teamId).push(Number(row.player_id));
+    }
+    const statsByGame=new Map();
+    for(const row of stats.rows){
+      if(!statsByGame.has(Number(row.game_id)))statsByGame.set(Number(row.game_id),new Map());
+      statsByGame.get(Number(row.game_id)).set(Number(row.player_id),row);
+    }
+    for(const game of games.rows){
+      const expected=[...(rosterByTeam.get(Number(game.team_a_id))||[]),...(rosterByTeam.get(Number(game.team_b_id))||[])];
+      const actual=statsByGame.get(Number(game.id))||new Map();
+      if(expected.some(id=>!actual.has(id))){
+        await client.query('ROLLBACK');
+        return res.json({synced:false,reason:'incomplete_match_stats',game_id:game.id});
+      }
+    }
+    const totals=new Map();
+    for(const row of stats.rows){
+      const pid=Number(row.player_id),teamId=Number(row.team_id);
+      if(!totals.has(pid))totals.set(pid,{player_id:pid,team_id:teamId,goals:0,assists:0,conceded:0,own_goals:0,saves:0,goalkeeper:false});
+      const total=totals.get(pid);
+      if(total.team_id!==teamId){
+        await client.query('ROLLBACK');
+        return res.json({synced:false,reason:'player_team_conflict',player_id:pid});
+      }
+      for(const key of ['goals','assists','conceded','own_goals','saves'])total[key]+=Number(row[key]||0);
+      total.goalkeeper=total.goalkeeper||!!row.goalkeeper;
+    }
+    for(const total of totals.values()){
+      await client.query(`
+        INSERT INTO public.game_day_players
+          (game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        ON CONFLICT(game_day_id,player_id) DO UPDATE SET
+          team_id=EXCLUDED.team_id,goals=EXCLUDED.goals,assists=EXCLUDED.assists,
+          conceded=EXCLUDED.conceded,own_goals=EXCLUDED.own_goals,
+          saves=EXCLUDED.saves,goalkeeper=EXCLUDED.goalkeeper
+      `,[dayId,total.player_id,total.team_id,total.goals,total.assists,total.conceded,total.own_goals,total.saves,total.goalkeeper]);
+    }
+    await client.query('COMMIT');
+    res.json({synced:true,players_synced:totals.size});
+  }catch(error){
+    await client.query('ROLLBACK');
+    console.error('Game-day aggregate sync failed:',error.message);
+    res.status(500).json({error:'game_day_aggregate_sync_failed'});
+  }finally{client.release();}
+});
+
 app.get('/api/account', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
