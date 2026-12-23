@@ -1091,10 +1091,9 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
     if(!newTeamA||!newTeamB||String(newTeamA)===String(newTeamB)){setError('Выбери две разные команды.');return;}
     setCreatingGame(true);setError('');
     try{
-      const result=await engine.sb.from('games').insert({game_day_id:Number(dayId),team_a_id:Number(newTeamA),team_b_id:Number(newTeamB),score_a:0,score_b:0,game_order:dayGames.length+1}).select('*').single();
-      if(result.error)throw result.error;
+      const result=await apiPost('/api/admin/games',{game_day_id:Number(dayId),team_a_id:Number(newTeamA),team_b_id:Number(newTeamB),score_a:0,score_b:0,game_order:dayGames.length+1});
       await onSaved();
-      setGameId(String(result.data.id));
+      setGameId(String(result.id));
       setScoreA(0);setScoreB(0);
       setError('Игра создана. Можно заполнять статистику.');
     }catch(e:any){setError(e?.message||'Не удалось создать игру.');}
@@ -1180,19 +1179,12 @@ function CreateGameDayModal({engine,onClose,onSaved}:{engine:any;onClose:()=>voi
     if(saving)return;
     setError('');
     if(!date||!time||!place){setError('Заполни дату, время и место игрового дня.');return;}
-    if(!engine?.sb){setError('Нет подключения к Supabase. Обнови страницу и попробуй снова.');return;}
     setSaving(true);
     try{
-      const sessionResult=await engine.sb.auth.getSession();
-      if(sessionResult.error)throw sessionResult.error;
-      if(!sessionResult.data?.session)throw new Error('Сессия администратора не найдена. Войди в админку заново.');
-      const adminCheck=await engine.sb.rpc('is_site_admin');
-      if(adminCheck.error)throw adminCheck.error;
-      if(adminCheck.data!==true)throw new Error('Supabase не подтвердил права администратора. Повторно войди в админку.');
-      const result=await engine.sb.from('game_days').insert({game_date:date,game_time:time,place}).select('*').single();
-      if(result.error)throw result.error;
-      if(!result.data?.id)throw new Error('Supabase не вернул созданную запись игрового дня.');
-      await onSaved(result.data);
+      const result=await apiPost('/api/admin/game-days',{game_date:date,game_time:time,place});
+      if(!result?.id)throw new Error('Beget API не вернул созданный игровой день.');
+      await onSaved(result);
+      onClose();
       onClose();
     }catch(e:any){
       console.error('Ошибка создания игрового дня:',e);
