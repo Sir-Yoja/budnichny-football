@@ -60,7 +60,7 @@ function registerAdminAuth(app, db) {
       if (old) await db.query('UPDATE public.admin_sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL', [sha(old)]);
       const token = crypto.randomBytes(32).toString('hex');
       const sessionId = crypto.randomUUID();
-      await db.query('INSERT INTO public.admin_sessions(admin_user_id,token_hash,expires_at) VALUES($1,$2,now()+($3||\' days\')::interval)', [user.id, sha(token), DAYS]);
+      await db.query('INSERT INTO public.admin_sessions(admin_user_id,token_hash,expires_at) VALUES($1,$2,now()+interval \'14 days\')', [user.id, sha(token)]);
       setCookie(res, token);
       const code = crypto.randomInt(0, 1000000).toString().padStart(6, '0');
       const pepperHash = codeHash(code);
