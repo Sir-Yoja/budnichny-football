@@ -620,10 +620,10 @@ export default function App(){
     throw new Error('Модуль авторизации ещё не загрузился. Обновите страницу и попробуйте снова.');
   };
 
-  const login=async(username:string,password:string)=>{
-    const cleanUsername=username.trim();
-    if(!cleanUsername || !password) throw new Error('Введите логин и пароль.');
-    const result=await apiPost('/api/admin-auth/login',{username:cleanUsername,password});
+  const login=async(email:string,password:string)=>{
+    const cleanEmail=email.trim().toLowerCase();
+    if(!cleanEmail || !password) throw new Error('Введите почту и пароль.');
+    const result=await apiPost('/api/admin-auth/login',{email:cleanEmail,password});
     if(!result?.success||!result?.user?.id||result?.verified!==true)throw new Error('Не удалось создать защищённую сессию администратора.');
     setSession({user:{...result.user,email:result.user.username}});
     setAdminVerified(true);
@@ -1461,17 +1461,17 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,en
   </div>;
 }
 
-function LoginModal({onClose,onLogin}:{onClose:()=>void;onLogin:(username:string,password:string)=>Promise<any>}){
-  const[username,setUsername]=useState(''),[password,setPassword]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
-  const submit=async()=>{if(busy)return;setErr('');setBusy(true);try{await onLogin(username,password);}catch(x:any){setErr(x?.message||'Не удалось войти в админку.')}finally{setBusy(false)}};
+function LoginModal({onClose,onLogin}:{onClose:()=>void;onLogin:(email:string,password:string)=>Promise<any>}){
+  const[email,setEmail]=useState(''),[password,setPassword]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
+  const submit=async()=>{if(busy)return;setErr('');setBusy(true);try{await onLogin(email,password);}catch(x:any){setErr(x?.message||'Не удалось войти в админку.')}finally{setBusy(false)}};
   return <div className="modal-backdrop" onMouseDown={x=>{if(x.target===x.currentTarget)onClose()}}><div className="modal-card small">
     <button className="modal-x" onClick={onClose}><X/></button><div className="modal-icon"><Shield/></div><div className="eyebrow">ЗАКРЫТЫЙ ДОСТУП</div>
     <h2>Вход администратора</h2>
     <form onSubmit={x=>{x.preventDefault();submit()}}>
-      <label>Логин<input value={username} onChange={x=>setUsername(x.target.value)} type="text" autoComplete="username" autoFocus placeholder="Логин администратора"/></label>
+      <label>Электронная почта<input value={email} onChange={x=>setEmail(x.target.value)} type="email" autoComplete="username" autoFocus placeholder="admin@example.com"/></label>
       <label>Пароль<input value={password} onChange={x=>setPassword(x.target.value)} type="password" autoComplete="current-password" placeholder="Введите пароль"/></label>
       {err&&<div className="error">{err}</div>}
-      <button className="primary-btn full" type="submit" disabled={busy||!username.trim()||!password}>{busy?'Входим…':'Войти'}</button>
+      <button className="primary-btn full" type="submit" disabled={busy||!email.trim()||!password}>{busy?'Входим…':'Войти'}</button>
     </form>
   </div></div>
 }
