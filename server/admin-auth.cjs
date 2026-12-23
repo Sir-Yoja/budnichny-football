@@ -159,7 +159,7 @@ function registerAdminAuth(app, db) {
     try {
       const user=await current(req);
       if(!user) return res.status(401).json({error:'admin_auth_required'});
-      const v=await db.query('SELECT 1 FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2 AND verified_at>now()-interval \'15 minutes\' ORDER BY verified_at DESC LIMIT 1',[user.id,user.session_id]);
+      const v=await db.query('SELECT 1 FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2 AND verified_at>now()-interval \'14 days\' ORDER BY verified_at DESC LIMIT 1',[user.id,user.session_id]);
       if(!v.rows.length) return res.status(403).json({error:'admin_verification_required'});
       req.adminAuth=user; next();
     } catch(e){ return res.status(500).json({error:'admin_auth_check_failed'}); }
