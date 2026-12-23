@@ -1112,6 +1112,65 @@ app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (r
   }
 });
 
+// Atomic match score and player-statistics save.
+app.put('/api/admin/games/:id/statistics', requireAuth, requireAdmin, async (req, res) => {
+  const gameId=Number(req.params.id);
+  const { score_a, score_b, rows }=req.body||{};
+  const integer=value=>Number.isSafeInteger(Number(value))&&Number(value)>=0;
+  if(!Number.isSafeInteger(gameId)||gameId<=0||!integer(score_a)||!integer(score_b)||
+     !Array.isArray(rows)||rows.length>100||
+     rows.some(r=>!integer(r.player_id)||Number(r.player_id)<1||
+       !integer(r.team_id)||Number(r.team_id)<1||
+       ['goals','assists','conceded','own_goals','saves'].some(k=>!integer(r[k]??0))||
+       (r.goalkeeper!==undefined&&typeof r.goalkeeper!=='boolean'))){
+    return res.status(400).json({error:'invalid_match_statistics'});
+  }
+  const ids=rows.map(r=>Number(r.player_id));
+  if(new Set(ids).size!==ids.length)return res.status(400).json({error:'duplicate_player_statistics'});
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    const game=await client.query(
+      'SELECT id,game_day_id,team_a_id,team_b_id FROM public.games WHERE id=$1 FOR UPDATE',[gameId]);
+    if(!game.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'game_not_found'});}
+    const g=game.rows[0];
+    const roster=await client.query(
+      'SELECT player_id,team_id,goalkeeper FROM public.game_day_players WHERE game_day_id=$1 AND team_id=ANY($2::bigint[])',
+      [g.game_day_id,[g.team_a_id,g.team_b_id]]);
+    const rosterByPlayer=new Map(roster.rows.map(x=>[Number(x.player_id),x]));
+    for(const row of rows){
+      const member=rosterByPlayer.get(Number(row.player_id));
+      if(!member||Number(member.team_id)!==Number(row.team_id))
+        throw new Error('player_not_in_match_roster');
+    }
+    const saved=[];
+    for(const row of rows){
+      const result=await client.query(`
+        INSERT INTO public.game_player_stats
+          (game_id,game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+        ON CONFLICT(game_id,player_id) DO UPDATE SET
+          game_day_id=EXCLUDED.game_day_id,team_id=EXCLUDED.team_id,
+          goals=EXCLUDED.goals,assists=EXCLUDED.assists,conceded=EXCLUDED.conceded,
+          own_goals=EXCLUDED.own_goals,saves=EXCLUDED.saves,goalkeeper=EXCLUDED.goalkeeper
+        RETURNING id,game_id,game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper
+      `,[gameId,g.game_day_id,Number(row.player_id),Number(row.team_id),
+          Number(row.goals||0),Number(row.assists||0),Number(row.conceded||0),
+          Number(row.own_goals||0),Number(row.saves||0),!!row.goalkeeper]);
+      saved.push(result.rows[0]);
+    }
+    await client.query('UPDATE public.games SET score_a=$2,score_b=$3 WHERE id=$1',
+      [gameId,Number(score_a),Number(score_b)]);
+    await client.query('COMMIT');
+    res.json({success:true,game_id:gameId,score_a:Number(score_a),score_b:Number(score_b),rows:saved});
+  }catch(error){
+    await client.query('ROLLBACK');
+    console.error('Match statistics save failed:',error.message);
+    res.status(error.message==='player_not_in_match_roster'?400:500)
+      .json({error:error.message==='player_not_in_match_roster'?error.message:'match_statistics_save_failed'});
+  }finally{client.release();}
+});
+
 app.get('/api/account', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
