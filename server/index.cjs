@@ -1432,8 +1432,8 @@ app.patch('/api/admin/players/:id/debuff', requireAuth, requireAdmin, async (req
     if(!result.rows.length)return res.status(404).json({error:'player_not_found'});
     res.json(result.rows[0]);
   }catch(error){
-    console.error('Player debuff update failed:',error.message);
-    res.status(500).json({error:'player_debuff_update_failed'});
+    console.error('Player debuff update failed:',error.message, 'player_id:', id);
+    res.status(500).json({error:'player_debuff_update_failed',message:'Ошибка сохранения дебаффа: '+String(error.message||'unknown database error').slice(0,240)});
   }
 });
 
