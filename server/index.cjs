@@ -263,7 +263,8 @@ app.post('/api/auth/session', async (req, res) => {
 // Server-authoritative administrator status for the current Beget session.
 // Email second-factor authentication is handled entirely by the Beget API.
 const ADMIN_USER_ID = '888c101b-d99b-4e8c-8c68-ff0a7e61badd';
-const ADMIN_EMAIL = 'scribbl.40t@gmail.com';
+const ADMIN_LOGIN_EMAIL = String(process.env.ADMIN_LOGIN_EMAIL || 'scribbl.40t@gmail.com').trim().toLowerCase();
+const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || ADMIN_LOGIN_EMAIL).trim().toLowerCase();
 const ADMIN_CODE_TTL_SECONDS = 300;
 
 function adminCodeDigest(code) {
@@ -278,7 +279,7 @@ function createAdminCode() {
 app.post('/api/auth/admin-email-code', requireAuth, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.auth.user_id !== ADMIN_USER_ID ||
-      String(req.auth.email || '').toLowerCase() !== ADMIN_EMAIL ||
+      String(req.auth.email || '').toLowerCase() !== ADMIN_LOGIN_EMAIL ||
       !req.auth.session_id) {
     return res.status(403).json({ error: 'admin_required' });
   }
@@ -413,7 +414,7 @@ app.post('/api/auth/admin-email-code', requireAuth, async (req, res) => {
 app.get('/api/auth/admin-status', requireAuth, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const isAdmin = req.auth.user_id === '888c101b-d99b-4e8c-8c68-ff0a7e61badd'
-    && String(req.auth.email || '').toLowerCase() === 'scribbl.40t@gmail.com';
+    && String(req.auth.email || '').toLowerCase() === ADMIN_LOGIN_EMAIL;
   if (!isAdmin) return res.json({ is_admin: false, verified: false });
   try {
     const verified = await db.query(`
