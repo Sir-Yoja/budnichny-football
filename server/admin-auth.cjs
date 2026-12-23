@@ -126,7 +126,7 @@ function registerAdminAuth(app, db) {
     try{
       const user=await current(req), code=String(req.body?.code||'').trim();
       if(!user)return res.status(401).json({error:'session_expired',message:'Сессия истекла. Войди заново.'});
-      if(!/^\\d{6}$/.test(code))return res.status(400).json({error:'invalid_code',message:'Введи шестизначный код.'});
+      if(!(/^\\d{6}$/.test(code)||/^[A-Fa-f0-9]{10}$/.test(code)))return res.status(400).json({error:'invalid_code',message:'Введи код из приложения или резервный код.'});
       const q=await db.query('SELECT id,totp_secret_enc,totp_pending_secret_enc,backup_codes FROM public.admin_users WHERE id=$1 AND is_active=true',[user.id]);
       const admin=q.rows[0];if(!admin)return res.status(401).json({error:'admin_missing'});
       const isSetup=!admin.totp_secret_enc;
