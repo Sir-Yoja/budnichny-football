@@ -615,19 +615,6 @@ app.patch('/api/admin/players/:id', requireAuth, requireAdmin, async (req, res) 
   }
 });
 
-app.delete('/api/admin/players/:id', requireAuth, requireAdmin, async (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'invalid_player_id' });
-  try {
-    const result = await db.query('DELETE FROM public.players WHERE id=$1 RETURNING id', [id]);
-    if (!result.rows.length) return res.status(404).json({ error: 'player_not_found' });
-    res.json({ success: true, id: result.rows[0].id });
-  } catch (error) {
-    console.error('Player deletion failed:', error.message);
-    res.status(409).json({ error: 'player_delete_conflict' });
-  }
-});
-
 app.post('/api/admin/game-days', requireAuth, requireAdmin, async (req, res) => {
   const { game_date, game_time, place, notes } = req.body || {};
   if (typeof game_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(game_date) ||
@@ -1169,6 +1156,76 @@ app.put('/api/admin/games/:id/statistics', requireAuth, requireAdmin, async (req
     res.status(error.message==='player_not_in_match_roster'?400:500)
       .json({error:error.message==='player_not_in_match_roster'?error.message:'match_statistics_save_failed'});
   }finally{client.release();}
+});
+
+app.delete('/api/admin/game-days/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({error:'invalid_game_day_id'});
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    const exists=await client.query('SELECT id FROM public.game_days WHERE id=$1 FOR UPDATE',[id]);
+    if(!exists.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'game_day_not_found'});}
+    await client.query('DELETE FROM public.game_player_stats WHERE game_day_id=$1',[id]);
+    await client.query('DELETE FROM public.game_day_players WHERE game_day_id=$1',[id]);
+    await client.query('DELETE FROM public.games WHERE game_day_id=$1',[id]);
+    await client.query('DELETE FROM public.teams WHERE game_day_id=$1',[id]);
+    await client.query('DELETE FROM public.game_days WHERE id=$1',[id]);
+    await client.query('COMMIT');
+    res.json({success:true,id});
+  }catch(error){
+    await client.query('ROLLBACK');
+    console.error('Game day deletion failed:',error.message);
+    res.status(500).json({error:'game_day_deletion_failed'});
+  }finally{client.release();}
+});
+
+app.delete('/api/admin/players/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({error:'invalid_player_id'});
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    const exists=await client.query('SELECT id FROM public.players WHERE id=$1 FOR UPDATE',[id]);
+    if(!exists.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'player_not_found'});}
+    await client.query('DELETE FROM public.game_player_stats WHERE player_id=$1',[id]);
+    await client.query('DELETE FROM public.game_day_players WHERE player_id=$1',[id]);
+    await client.query('DELETE FROM public.player_effect_events WHERE player_id=$1',[id]);
+    await client.query('DELETE FROM public.players WHERE id=$1',[id]);
+    await client.query('COMMIT');
+    res.json({success:true,id});
+  }catch(error){
+    await client.query('ROLLBACK');
+    console.error('Player deletion failed:',error.message);
+    res.status(409).json({error:'player_delete_conflict'});
+  }finally{client.release();}
+});
+
+app.patch('/api/admin/players/:id/debuff', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  const {enabled,amount,cancelled_absence_dates}=req.body||{};
+  if(!Number.isSafeInteger(id)||id<=0||typeof enabled!=='boolean'||
+    (amount!==undefined&&(!Number.isFinite(Number(amount))||Number(amount)<0||Number(amount)>10))||
+    (cancelled_absence_dates!==undefined&&(!Array.isArray(cancelled_absence_dates)||
+      cancelled_absence_dates.some(x=>typeof x!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x))))) {
+    return res.status(400).json({error:'invalid_debuff_update'});
+  }
+  if(req.auth.user_id==='888c101b-d99b-4e8c-8c68-ff0a7e61badd'&&id===-1)
+    return res.status(403).json({error:'protected_admin_player'});
+  try{
+    const result=await db.query(`
+      UPDATE public.players SET debuff_enabled=$2,
+        debuff_amount=COALESCE($3,debuff_amount),
+        cancelled_absence_dates=COALESCE($4::date[],cancelled_absence_dates)
+      WHERE id=$1
+      RETURNING id,debuff_enabled,debuff_amount,cancelled_absence_dates
+    `,[id,enabled,amount===undefined?null:Number(amount),cancelled_absence_dates??null]);
+    if(!result.rows.length)return res.status(404).json({error:'player_not_found'});
+    res.json(result.rows[0]);
+  }catch(error){
+    console.error('Player debuff update failed:',error.message);
+    res.status(500).json({error:'player_debuff_update_failed'});
+  }
 });
 
 app.get('/api/account', requireAuth, async (req, res) => {
