@@ -10,7 +10,7 @@ function ask(q){return new Promise(resolve=>rl.question(q,resolve));}
 (async()=>{
  try{
   const email=(process.env.ADMIN_LOGIN_EMAIL||process.env.ADMIN_EMAIL||process.env.ADMIN_LOGIN_USERNAME||'').trim().toLowerCase();
-  if(!email||!/^\\S+@\\S+\\.\\S+$/.test(email)) throw new Error('Set a valid ADMIN_LOGIN_EMAIL in server/.env first');
+  if(!email||!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Set a valid ADMIN_LOGIN_EMAIL in server/.env first');
   const password=await ask('New administrator password (minimum 12 characters): ');
   if(password.length<12) throw new Error('Password must contain at least 12 characters');
   const salt=crypto.randomBytes(16).toString('hex');
