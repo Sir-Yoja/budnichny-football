@@ -152,9 +152,12 @@ export default function App(){
         // Admin accounts are exempt from every debuff condition. Also clean up any old manual flag.
         if(isProtectedAdminPlayer(player,loadedBadges)){
           if(player.debuff_enabled||Number(player.debuff_amount)!==0){
-            const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id);
-            if(!cleared?.error){player.debuff_enabled=false;player.debuff_amount=0;}
-            else console.warn('Не удалось снять дебафф с администратора:',cleared.error);
+            if(apiLeague){player.debuff_enabled=false;player.debuff_amount=0;}
+            else{
+              const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id);
+              if(!cleared?.error){player.debuff_enabled=false;player.debuff_amount=0;}
+              else console.warn('Не удалось снять дебафф с администратора:',cleared.error);
+            }
           }
           continue;
         }
@@ -163,16 +166,21 @@ export default function App(){
         // An active debuff is cleared as soon as attendance resets the current absence period.
         // Check the threshold rather than today's date: refresh may happen days after the game.
         if(effects.candidateDebuff<=0){
-          const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id).eq('debuff_enabled',true);
-          if(!cleared?.error){
-            player.debuff_enabled=false;player.debuff_amount=0;
-          }else console.warn('Не удалось автоматически снять дебафф:',cleared.error);
+          if(apiLeague){player.debuff_enabled=false;player.debuff_amount=0;}
+          else{
+            const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id).eq('debuff_enabled',true);
+            if(!cleared?.error){player.debuff_enabled=false;player.debuff_amount=0;}
+            else console.warn('Не удалось автоматически снять дебафф:',cleared.error);
+          }
           continue;
         }
         const currentAmount=Number(player.debuff_amount)||0;
         if(Math.abs(effects.totalDebuff-currentAmount)>0.001){
-          const saved=await w.sb?.from('players').update({debuff_amount:effects.totalDebuff}).eq('id',player.id).eq('debuff_enabled',true);
-          if(!saved?.error)player.debuff_amount=effects.totalDebuff;
+          if(apiLeague)player.debuff_amount=effects.totalDebuff;
+          else{
+            const saved=await w.sb?.from('players').update({debuff_amount:effects.totalDebuff}).eq('id',player.id).eq('debuff_enabled',true);
+            if(!saved?.error)player.debuff_amount=effects.totalDebuff;
+          }
         }
       }
       setPlayers([...loadedPlayers]);
