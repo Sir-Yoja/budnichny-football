@@ -121,6 +121,7 @@ jobs:
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_username_login.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_player_debuff_fields.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_player_permissions.sql
+            sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE bf_app; UPDATE public.players SET name=name, position=position, is_goalkeeper=is_goalkeeper, debuff_enabled=debuff_enabled, debuff_amount=debuff_amount, cancelled_absence_dates=cancelled_absence_dates WHERE id=(SELECT id FROM public.players ORDER BY id LIMIT 1); ROLLBACK;"
             node server/migrate-supabase-images.cjs
             touch server/.env
             chmod 600 server/.env
