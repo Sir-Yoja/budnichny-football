@@ -1,0 +1,218 @@
+require('dotenv').config({ path: __dirname + '/.env' });
+
+const express = require('express');
+const { Pool } = require('pg');
+const cors = require('cors');
+const crypto = require('crypto');
+
+const app = express();
+
+const db = new Pool({
+  host: process.env.DB_HOST,
+  port: Number(process.env.DB_PORT),
+  database: process.env.DB_NAME,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD
+});
+
+const COOKIE_NAME = 'bf_session';
+const SESSION_DAYS = 30;
+const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
+
+app.use(cors());
+app.use(express.json());
+
+function getCookie(req, name) {
+  const cookies = (req.headers.cookie || '').split(';');
+
+  for (const item of cookies) {
+    const index = item.indexOf('=');
+    if (index < 0) continue;
+
+    const key = item.slice(0, index).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(item.slice(index + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  return null;
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function clearSessionCookie(res) {
+  res.setHeader(
+    'Set-Cookie',
+    `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${COOKIE_SECURE ? '; Secure' : ''}`
+  );
+}
+
+app.get('/api/health', async (req, res) => {
+  try {
+    await db.query('SELECT NOW()');
+    res.json({ status: 'ok', database: 'connected' });
+  } catch (error) {
+    console.error('Health check failed:', error.message);
+    res.status(500).json({ error: 'Database connection failed' });
+  }
+});
+
+// Проверка собственной серверной сессии
+app.get('/api/auth/session', async (req, res) => {
+  try {
+    const token = getCookie(req, COOKIE_NAME);
+
+    if (!token || token.length > 200) {
+      return res.json({ authenticated: false });
+    }
+
+    const tokenHash = hashToken(token);
+
+    const result = await db.query(`
+      SELECT
+        u.id AS user_id,
+        u.email,
+        up.role,
+        up.linked_player_id,
+        COALESCE(
+          array_agg(DISTINCT i.provider)
+            FILTER (WHERE i.provider IS NOT NULL),
+          ARRAY[]::text[]
+        ) AS providers
+      FROM public.app_sessions s
+      JOIN auth.users u ON u.id = s.user_id
+      LEFT JOIN public.user_profiles up ON up.user_id = u.id
+      LEFT JOIN auth.identities i ON i.user_id = u.id
+      WHERE s.token_hash = $1
+        AND s.revoked_at IS NULL
+        AND s.expires_at > NOW()
+      GROUP BY u.id, u.email, up.role, up.linked_player_id
+      LIMIT 1
+    `, [tokenHash]);
+
+    if (!result.rows.length) {
+      clearSessionCookie(res);
+      return res.json({ authenticated: false });
+    }
+
+    await db.query(
+      'UPDATE public.app_sessions SET last_seen_at = NOW() WHERE token_hash = $1',
+      [tokenHash]
+    );
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      authenticated: true,
+      user: result.rows[0]
+    });
+  } catch (error) {
+    console.error('Session check failed:', error.message);
+    res.status(500).json({ error: 'Session check failed' });
+  }
+});
+
+
+// Публичные данные лиги: только необходимые поля.
+// Статистика матчей публикуется только после одобрения модератором.
+app.get('/api/league', async (req, res) => {
+  try {
+    const queries = await Promise.all([
+      db.query(`SELECT id, name, position, photo_url, created_at,
+                       is_goalkeeper, debuff_enabled, debuff_amount,
+                       cancelled_absence_dates
+                FROM public.players ORDER BY name`),
+      db.query(`SELECT id, game_day_id, name, color, sort_order, created_at
+                FROM public.teams ORDER BY sort_order`),
+      db.query(`SELECT id, game_date, game_time, place, notes, created_at,
+                       image_url, image_path
+                FROM public.game_days ORDER BY game_date DESC`),
+      db.query(`SELECT id, game_day_id, team_a_id, team_b_id, score_a,
+                       score_b, game_order, created_at
+                FROM public.games ORDER BY game_order`),
+      db.query(`SELECT id, game_day_id, player_id, team_id, goals, conceded,
+                       assists, rating, created_at, own_goals, saves, goalkeeper
+                FROM public.game_day_players`),
+      db.query(`SELECT id, game_id, player_id, goals, assists, conceded,
+                       own_goals, saves, goalkeeper, created_at, game_day_id,
+                       team_id, status, reported_score_a, reported_score_b
+                FROM public.game_player_stats
+                WHERE status = 'approved'`),
+      db.query(`SELECT id, match_date, match_time, place, team_a_name,
+                       team_b_name, score_a, score_b, notes, created_at
+                FROM public.matches ORDER BY match_date DESC`),
+      db.query(`SELECT id, match_id, player_id, team, goals, assists,
+                       rating, minutes, yellow_cards, red_cards, is_mvp, created_at
+                FROM public.match_players`)
+    ]);
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      players: queries[0].rows,
+      teams: queries[1].rows,
+      game_days: queries[2].rows,
+      games: queries[3].rows,
+      game_day_players: queries[4].rows,
+      game_player_stats: queries[5].rows,
+      matches: queries[6].rows,
+      match_players: queries[7].rows
+    });
+  } catch (error) {
+    console.error('League data loading failed:', error.message);
+    res.status(500).json({ error: 'League data loading failed' });
+  }
+});
+
+// Завершение сессии
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const token = getCookie(req, COOKIE_NAME);
+
+    if (token && token.length <= 200) {
+      await db.query(
+        `UPDATE public.app_sessions
+         SET revoked_at = NOW()
+         WHERE token_hash = $1 AND revoked_at IS NULL`,
+        [hashToken(token)]
+      );
+    }
+
+    clearSessionCookie(res);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Logout failed:', error.message);
+    res.status(500).json({ error: 'Logout failed' });
+  }
+});
+
+const tables = [
+  'players',
+  'teams',
+  'game_days',
+  'games',
+  'game_day_players',
+  'game_player_stats',
+  'matches',
+  'match_players'
+];
+
+for (const table of tables) {
+  app.get(`/api/${table}`, async (req, res) => {
+    try {
+      const result = await db.query(`SELECT * FROM public.${table}`);
+      res.json(result.rows);
+    } catch (error) {
+      console.error(`Error loading ${table}:`, error.message);
+      res.status(500).json({ error: 'Data loading failed' });
+    }
+  });
+}
+
+app.listen(Number(process.env.PORT), '127.0.0.1', () => {
+  console.log(`API server listening on port ${process.env.PORT}`);
+});
