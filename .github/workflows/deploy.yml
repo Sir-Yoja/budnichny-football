@@ -117,6 +117,7 @@ jobs:
             npm install --no-save --package-lock=false --no-audit --no-fund sharp@0.34.5
             npm run build
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_auth.sql
+            sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_username_login.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_player_debuff_fields.sql
             touch server/.env
             chmod 600 server/.env
