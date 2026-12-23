@@ -256,6 +256,93 @@ app.get('/api/account', requireAuth, async (req, res) => {
   }
 });
 
+
+app.post('/api/account/link-requests', requireAuth, async (req, res) => {
+  const playerId = Number(req.body?.player_id);
+  const invitationToken = typeof req.body?.invitation_token === 'string'
+    ? req.body.invitation_token.trim()
+    : '';
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : null;
+
+  if (!Number.isSafeInteger(playerId) || playerId <= 0 ||
+      invitationToken.length < 32 || invitationToken.length > 256) {
+    return res.status(400).json({ error: 'valid_invitation_and_player_required' });
+  }
+
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+
+    const profile = await client.query(
+      'SELECT linked_player_id FROM public.user_profiles WHERE user_id = $1 FOR UPDATE',
+      [req.auth.user_id]
+    );
+    if (profile.rows[0]?.linked_player_id != null) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'account_already_linked' });
+    }
+
+    const player = await client.query(
+      'SELECT id FROM public.players WHERE id = $1',
+      [playerId]
+    );
+    if (!player.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'player_not_found' });
+    }
+
+    const linked = await client.query(
+      'SELECT 1 FROM public.user_profiles WHERE linked_player_id = $1 FOR UPDATE',
+      [playerId]
+    );
+    if (linked.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'player_already_linked' });
+    }
+
+    const inviteHash = hashToken(invitationToken);
+    const invite = await client.query(`
+      SELECT id FROM public.invitation_tokens
+      WHERE token_hash = $1 AND revoked_at IS NULL
+        AND expires_at > NOW() AND uses < max_uses
+      FOR UPDATE
+    `, [inviteHash]);
+    if (!invite.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'invitation_invalid_or_expired' });
+    }
+
+    const pending = await client.query(`
+      SELECT 1 FROM public.player_link_requests
+      WHERE status = 'pending' AND (user_id = $1 OR player_id = $2)
+      LIMIT 1
+    `, [req.auth.user_id, playerId]);
+    if (pending.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'request_already_pending' });
+    }
+
+    await client.query(
+      'UPDATE public.invitation_tokens SET uses = uses + 1 WHERE id = $1',
+      [invite.rows[0].id]
+    );
+    const created = await client.query(`
+      INSERT INTO public.player_link_requests(user_id, player_id, status, note)
+      VALUES($1, $2, 'pending', $3)
+      RETURNING id, player_id, status, note, created_at
+    `, [req.auth.user_id, playerId, note]);
+
+    await client.query('COMMIT');
+    res.status(201).json(created.rows[0]);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Player link request failed:', error.message);
+    res.status(500).json({ error: 'player_link_request_failed' });
+  } finally {
+    client.release();
+  }
+});
+
 app.get('/api/account/link-requests', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
