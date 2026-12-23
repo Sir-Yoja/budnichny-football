@@ -102,6 +102,41 @@ async function loadSessionUser(token) {
   return result.rows[0];
 }
 
+
+function sessionUuidFromToken(token) {
+  const hex = crypto.createHash('sha256').update('bf-admin-session:' + token).digest('hex').slice(0, 32);
+  return [
+    hex.slice(0, 8), hex.slice(8, 12),
+    '4' + hex.slice(13, 16),
+    ((parseInt(hex[16], 16) & 3) | 8).toString(16) + hex.slice(17, 20),
+    hex.slice(20, 32)
+  ].join('-');
+}
+
+async function requireAdmin(req, res, next) {
+  try {
+    const token = getCookie(req, COOKIE_NAME);
+    if (!req.auth || req.auth.user_id !== '888c101b-d99b-4e8c-8c68-ff0a7e61badd' || !token) {
+      return res.status(403).json({ error: 'admin_required' });
+    }
+    const sessionId = sessionUuidFromToken(token);
+    const verified = await db.query(`
+      SELECT 1
+      FROM public.admin_email_challenges
+      WHERE user_id = $1 AND session_id = $2
+        AND verified_at IS NOT NULL
+        AND verified_at > NOW() - INTERVAL '15 minutes'
+      ORDER BY verified_at DESC
+      LIMIT 1
+    `, [req.auth.user_id, sessionId]);
+    if (!verified.rows.length) return res.status(403).json({ error: 'admin_verification_required' });
+    req.adminSessionId = sessionId;
+    next();
+  } catch (error) {
+    console.error('Administrator authorization failed:', error.message);
+    res.status(500).json({ error: 'admin_authorization_failed' });
+  }
+}
 async function requireAuth(req, res, next) {
   try {
     const token = getCookie(req, COOKIE_NAME);
@@ -150,7 +185,7 @@ app.get('/api/auth/session', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       authenticated: true,
-      user: result.rows[0]
+      user
     });
   } catch (error) {
     console.error('Session check failed:', error.message);
@@ -240,6 +275,220 @@ app.get('/api/league', async (req, res) => {
  * Минимальный account API. Данные профиля и заявок доступны только
  * владельцу сессии; административные поля и чужие записи не раскрываются.
  */
+
+/** Administrative endpoints: every route requires the owner account and a
+ * verified, session-bound email challenge. No generic table access is exposed.
+ */
+app.get('/api/admin/link-requests', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT r.id, r.user_id, r.player_id, r.status, r.note, r.review_note,
+             r.created_at, r.reviewed_at, p.name AS player_name,
+             u.email
+      FROM public.player_link_requests r
+      LEFT JOIN public.players p ON p.id = r.player_id
+      LEFT JOIN auth.users u ON u.id = r.user_id
+      WHERE r.status = 'pending'
+      ORDER BY r.created_at ASC
+      LIMIT 500
+    `);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Admin link requests failed:', error.message);
+    res.status(500).json({ error: 'admin_link_requests_failed' });
+  }
+});
+
+app.get('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT u.id AS user_id, u.email, u.created_at,
+             COALESCE(up.role, 'guest') AS role,
+             up.linked_player_id, p.name AS linked_player_name,
+             COALESCE(
+               array_agg(DISTINCT i.provider) FILTER (WHERE i.provider IS NOT NULL),
+               ARRAY[]::text[]
+             ) AS providers
+      FROM auth.users u
+      LEFT JOIN public.user_profiles up ON up.user_id = u.id
+      LEFT JOIN public.players p ON p.id = up.linked_player_id
+      LEFT JOIN auth.identities i ON i.user_id = u.id
+      GROUP BY u.id, u.email, u.created_at, up.role, up.linked_player_id, p.name
+      ORDER BY u.created_at DESC
+      LIMIT 1000
+    `);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Admin user directory failed:', error.message);
+    res.status(500).json({ error: 'admin_user_directory_failed' });
+  }
+});
+
+app.get('/api/admin/users/:id/auth-details', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT u.id AS user_id, u.email, u.created_at,
+             CASE WHEN EXISTS (
+               SELECT 1 FROM auth.identities i
+               WHERE i.user_id = u.id AND i.provider = 'custom:telegram'
+             ) THEN 'telegram'
+             WHEN u.email IS NOT NULL THEN 'email'
+             ELSE 'other' END AS auth_provider,
+             (SELECT i.identity_data->>'user_name'
+                FROM auth.identities i
+               WHERE i.user_id = u.id AND i.provider = 'custom:telegram'
+               LIMIT 1) AS telegram_username,
+             (SELECT i.identity_data->>'sub'
+                FROM auth.identities i
+               WHERE i.user_id = u.id AND i.provider = 'custom:telegram'
+               LIMIT 1) AS telegram_id
+      FROM auth.users u
+      WHERE u.id = $1::uuid
+      LIMIT 1
+    `, [req.params.id]);
+    if (!result.rows.length) return res.status(404).json({ error: 'user_not_found' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows[0]);
+  } catch (error) {
+    console.error('Admin auth details failed:', error.message);
+    res.status(500).json({ error: 'admin_auth_details_failed' });
+  }
+});
+
+app.post('/api/admin/invitations', requireAuth, requireAdmin, async (req, res) => {
+  const maxUses = Number(req.body?.max_uses ?? 1);
+  const ttlDays = Number(req.body?.ttl_days ?? 14);
+  if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 10 ||
+      !Number.isInteger(ttlDays) || ttlDays < 1 || ttlDays > 60) {
+    return res.status(400).json({ error: 'invalid_invitation_settings' });
+  }
+  try {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const digest = hashToken(rawToken);
+    await db.query(`
+      INSERT INTO public.invitation_tokens(token_hash, created_by, max_uses, expires_at)
+      VALUES($1,$2,$3,NOW() + ($4::text || ' days')::interval)
+    `, [digest, req.auth.user_id, maxUses, ttlDays]);
+    res.status(201).json({ token: rawToken, max_uses: maxUses, ttl_days: ttlDays });
+  } catch (error) {
+    console.error('Invitation creation failed:', error.message);
+    res.status(500).json({ error: 'invitation_creation_failed' });
+  }
+});
+
+app.post('/api/admin/link-requests/:id/review', requireAuth, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const decision = req.body?.decision;
+  const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 500) : null;
+  if (!Number.isSafeInteger(id) || id <= 0 ||
+      !['approved','rejected','needs_correction'].includes(decision)) {
+    return res.status(400).json({ error: 'invalid_review_request' });
+  }
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const locked = await client.query(
+      'SELECT id, user_id, player_id, status FROM public.player_link_requests WHERE id=$1 FOR UPDATE',
+      [id]
+    );
+    const request = locked.rows[0];
+    if (!request || request.status !== 'pending') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'request_not_pending' });
+    }
+    if (decision === 'approved') {
+      const conflict = await client.query(`
+        SELECT 1 FROM public.user_profiles
+        WHERE (linked_player_id=$1 AND user_id<>$2)
+           OR (user_id=$2 AND linked_player_id IS NOT NULL AND linked_player_id<>$1)
+        LIMIT 1
+      `, [request.player_id, request.user_id]);
+      if (conflict.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'account_or_player_already_linked' });
+      }
+      await client.query(`
+        INSERT INTO public.user_profiles(user_id, role, linked_player_id)
+        VALUES($1,'participant',$2)
+        ON CONFLICT(user_id) DO UPDATE
+        SET role='participant', linked_player_id=EXCLUDED.linked_player_id, updated_at=NOW()
+      `, [request.user_id, request.player_id]);
+    }
+    await client.query(`
+      UPDATE public.player_link_requests
+      SET status=$2, review_note=COALESCE($3, review_note),
+          reviewed_by=$4, reviewed_at=NOW()
+      WHERE id=$1
+    `, [id, decision, note, req.auth.user_id]);
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Link request review failed:', error.message);
+    res.status(500).json({ error: 'link_request_review_failed' });
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/api/admin/stats', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT s.id, s.game_id, s.game_day_id, s.player_id, s.team_id,
+             s.goals, s.assists, s.own_goals, s.saves, s.conceded,
+             s.goalkeeper, s.reported_score_a, s.reported_score_b,
+             s.player_comment, s.status, s.moderation_note, s.submitted_by,
+             s.created_at, p.name AS player_name
+      FROM public.game_player_stat_submissions s
+      LEFT JOIN public.players p ON p.id=s.player_id
+      ORDER BY s.created_at DESC
+      LIMIT 1000
+    `);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Admin stats queue failed:', error.message);
+    res.status(500).json({ error: 'admin_stats_queue_failed' });
+  }
+});
+
+app.post('/api/admin/stats/:id/review', requireAuth, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const decision = req.body?.decision;
+  const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 500) : null;
+  if (!Number.isSafeInteger(id) || id <= 0 ||
+      !['approved','rejected','needs_correction'].includes(decision)) {
+    return res.status(400).json({ error: 'invalid_stat_review' });
+  }
+  const result = await db.query(`
+    UPDATE public.game_player_stats
+    SET status=$2, moderation_note=NULLIF($3,'')
+    WHERE id=$1 AND status='pending'
+    RETURNING id, status
+  `, [id, decision, note]);
+  if (!result.rows.length) return res.status(409).json({ error: 'stat_not_pending_or_missing' });
+  res.json(result.rows[0]);
+});
+
+app.patch('/api/admin/games/:id/score', requireAuth, requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const a = req.body?.score_a;
+  const b = req.body?.score_b;
+  if (!Number.isSafeInteger(id) || id <= 0 ||
+      !Number.isSafeInteger(a) || a < 0 ||
+      !Number.isSafeInteger(b) || b < 0) {
+    return res.status(400).json({ error: 'invalid_official_score' });
+  }
+  const result = await db.query(
+    'UPDATE public.games SET score_a=$2, score_b=$3 WHERE id=$1 RETURNING id, score_a, score_b',
+    [id, a, b]
+  );
+  if (!result.rows.length) return res.status(404).json({ error: 'game_not_found' });
+  res.json(result.rows[0]);
+});
+
 app.get('/api/account', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
