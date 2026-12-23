@@ -200,10 +200,24 @@ export default function App(){
       setPlayers([...loadedPlayers]);
     }catch(error){console.warn('Не удалось обновить эффекты посещаемости через Beget API:',error);}
     try{
-      const current=(await w.sb?.auth.getSession())?.data?.session||null;
-      setSession(current);
-      if(current){const check=await apiRequest('/api/auth/admin-status');const allowed=check?.is_admin===true&&check?.verified===true;setAdminVerified(allowed);const legacyButton=w.document?.getElementById('heroAdminBtn');legacyButton?.classList.toggle('admin-visible',allowed);}
-      else setAdminVerified(false);
+      const local=await apiRequest('/api/auth/session');
+      if(local?.authenticated&&local?.user){
+        const user=local.user;
+        setSession({user:{id:user.user_id||user.id,email:user.email,app_metadata:{providers:user.providers||[]},user_metadata:{}}});
+        const check=await apiRequest('/api/auth/admin-status');
+        const allowed=check?.is_admin===true&&check?.verified===true;
+        setAdminVerified(allowed);
+        const legacyButton=w.document?.getElementById('heroAdminBtn');
+        legacyButton?.classList.toggle('admin-visible',allowed);
+      }else{
+        // Keep existing player-account sessions working during the staged migration.
+        const current=(await w.sb?.auth.getSession())?.data?.session||null;
+        if(current){
+          await syncBegetSession(w.sb,current);
+          setSession(current);
+        }else setSession(null);
+        setAdminVerified(false);
+      }
     }catch{setAdminVerified(false)}
     setReady(true);
   },[]);
@@ -596,29 +610,13 @@ export default function App(){
     return ()=>{ doc.getElementById(id)?.remove(); document.body.style.overflow=''; };
   },[dayModal]);
 
-  const waitForEngine=async(timeoutMs=10000)=>{
-    const started=Date.now();
-    while(Date.now()-started<timeoutMs){
-      const w=getEngine();
-      if(w?.sb?.auth) return w;
-      await new Promise(r=>setTimeout(r,150));
-    }
-    throw new Error('Модуль авторизации ещё не загрузился. Обновите страницу и попробуйте снова.');
-  };
-
   const login=async(email:string,password:string)=>{
     const cleanEmail=email.trim();
     if(!cleanEmail || !password) throw new Error('Введите email и пароль.');
-    const w=await waitForEngine();
-    const r=await w.sb!.auth.signInWithPassword({email:cleanEmail,password});
-    if(r.error){
-      const msg=String(r.error.message||'');
-      if(/invalid login credentials/i.test(msg)) throw new Error('Неверный email или пароль.');
-      if(/email not confirmed/i.test(msg)) throw new Error('Email администратора не подтверждён в Supabase.');
-      throw new Error(msg||'Не удалось войти в админку.');
-    }
-    await syncBegetSession(w.sb,r.data?.session);
-    setSession(r.data?.session||null);setAdminVerified(false);
+    const result=await apiPost('/api/auth/login',{email:cleanEmail,password});
+    if(!result?.success||!result?.user?.id)throw new Error('Не удалось создать локальную сессию администратора.');
+    setSession({user:result.user});
+    setAdminVerified(false);
     await apiPost('/api/auth/admin-email-code',{action:'send'});
     setAdminSection('overview');
   };
@@ -630,7 +628,7 @@ export default function App(){
   };
   const logout=async()=>{
     try{await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'});}catch{}
-    await getEngine()?.sb?.auth.signOut();
+    try{await getEngine()?.sb?.auth.signOut();}catch{}
     setSession(null);setAdminVerified(false);setAdminView(true);
   };
   const addPlayer=async(name:string,position:string='',gk:boolean=false)=>{await apiPost('/api/admin/players',{name,position:position||null,is_goalkeeper:gk});await refresh();setNewPlayerOpen(false);};
