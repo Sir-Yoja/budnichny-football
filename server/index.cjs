@@ -70,6 +70,54 @@ function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+async function loadSessionUser(token) {
+  if (!token || token.length > 200) return null;
+  const tokenHash = hashToken(token);
+  const result = await db.query(`
+    SELECT
+      u.id AS user_id,
+      u.email,
+      up.role,
+      up.linked_player_id,
+      COALESCE(
+        array_agg(DISTINCT i.provider)
+          FILTER (WHERE i.provider IS NOT NULL),
+        ARRAY[]::text[]
+      ) AS providers
+    FROM public.app_sessions s
+    JOIN auth.users u ON u.id = s.user_id
+    LEFT JOIN public.user_profiles up ON up.user_id = u.id
+    LEFT JOIN auth.identities i ON i.user_id = u.id
+    WHERE s.token_hash = $1
+      AND s.revoked_at IS NULL
+      AND s.expires_at > NOW()
+    GROUP BY u.id, u.email, up.role, up.linked_player_id
+    LIMIT 1
+  `, [tokenHash]);
+  if (!result.rows.length) return null;
+  await db.query(
+    'UPDATE public.app_sessions SET last_seen_at = NOW() WHERE token_hash = $1',
+    [tokenHash]
+  );
+  return result.rows[0];
+}
+
+async function requireAuth(req, res, next) {
+  try {
+    const token = getCookie(req, COOKIE_NAME);
+    const user = await loadSessionUser(token);
+    if (!user) {
+      if (token) clearSessionCookie(res);
+      return res.status(401).json({ error: 'authentication_required' });
+    }
+    req.auth = user;
+    next();
+  } catch (error) {
+    console.error('Authentication middleware failed:', error.message);
+    res.status(500).json({ error: 'authentication_check_failed' });
+  }
+}
+
 function clearSessionCookie(res) {
   res.setHeader(
     'Set-Cookie',
@@ -91,44 +139,13 @@ app.get('/api/health', async (req, res) => {
 app.get('/api/auth/session', async (req, res) => {
   try {
     const token = getCookie(req, COOKIE_NAME);
+    const user = await loadSessionUser(token);
 
-    if (!token || token.length > 200) {
+    if (!user) {
+      if (token) clearSessionCookie(res);
+      res.setHeader('Cache-Control', 'no-store');
       return res.json({ authenticated: false });
     }
-
-    const tokenHash = hashToken(token);
-
-    const result = await db.query(`
-      SELECT
-        u.id AS user_id,
-        u.email,
-        up.role,
-        up.linked_player_id,
-        COALESCE(
-          array_agg(DISTINCT i.provider)
-            FILTER (WHERE i.provider IS NOT NULL),
-          ARRAY[]::text[]
-        ) AS providers
-      FROM public.app_sessions s
-      JOIN auth.users u ON u.id = s.user_id
-      LEFT JOIN public.user_profiles up ON up.user_id = u.id
-      LEFT JOIN auth.identities i ON i.user_id = u.id
-      WHERE s.token_hash = $1
-        AND s.revoked_at IS NULL
-        AND s.expires_at > NOW()
-      GROUP BY u.id, u.email, up.role, up.linked_player_id
-      LIMIT 1
-    `, [tokenHash]);
-
-    if (!result.rows.length) {
-      clearSessionCookie(res);
-      return res.json({ authenticated: false });
-    }
-
-    await db.query(
-      'UPDATE public.app_sessions SET last_seen_at = NOW() WHERE token_hash = $1',
-      [tokenHash]
-    );
 
     res.setHeader('Cache-Control', 'no-store');
     res.json({
@@ -189,6 +206,44 @@ app.get('/api/league', async (req, res) => {
   } catch (error) {
     console.error('League data loading failed:', error.message);
     res.status(500).json({ error: 'League data loading failed' });
+  }
+});
+
+
+/**
+ * Минимальный account API. Данные профиля и заявок доступны только
+ * владельцу сессии; административные поля и чужие записи не раскрываются.
+ */
+app.get('/api/account', requireAuth, async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT user_id, role, linked_player_id, created_at, updated_at
+      FROM public.user_profiles
+      WHERE user_id = $1
+      LIMIT 1
+    `, [req.auth.user_id]);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ user: req.auth, profile: result.rows[0] || null });
+  } catch (error) {
+    console.error('Account loading failed:', error.message);
+    res.status(500).json({ error: 'account_loading_failed' });
+  }
+});
+
+app.get('/api/account/link-requests', requireAuth, async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT id, player_id, status, note, review_note, reviewed_at, created_at
+      FROM public.player_link_requests
+      WHERE user_id = $1
+      ORDER BY created_at DESC
+      LIMIT 50
+    `, [req.auth.user_id]);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Account link requests loading failed:', error.message);
+    res.status(500).json({ error: 'link_requests_loading_failed' });
   }
 });
 
