@@ -19,8 +19,32 @@ const COOKIE_NAME = 'bf_session';
 const SESSION_DAYS = 30;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
 
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by');
+
+// Разрешаем браузерные запросы только с явно заданных адресов.
+// Для запросов с того же домена CORS не требуется.
+const allowedOrigins = (process.env.APP_ORIGINS || '')
+  .split(',')
+  .map(value => value.trim())
+  .filter(Boolean);
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error('Origin not allowed by CORS'));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type']
+}));
+app.use(express.json({ limit: '1mb' }));
 
 function getCookie(req, name) {
   const cookies = (req.headers.cookie || '').split(';');
@@ -190,28 +214,10 @@ app.post('/api/auth/logout', async (req, res) => {
   }
 });
 
-const tables = [
-  'players',
-  'teams',
-  'game_days',
-  'games',
-  'game_day_players',
-  'game_player_stats',
-  'matches',
-  'match_players'
-];
-
-for (const table of tables) {
-  app.get(`/api/${table}`, async (req, res) => {
-    try {
-      const result = await db.query(`SELECT * FROM public.${table}`);
-      res.json(result.rows);
-    } catch (error) {
-      console.error(`Error loading ${table}:`, error.message);
-      res.status(500).json({ error: 'Data loading failed' });
-    }
-  });
-}
+// Универсальные маршруты /api/:table намеренно удалены:
+// они раскрывали SELECT * из таблиц без аутентификации.
+// Новые CRUD-маршруты добавляются только с явными полями
+// и проверкой прав на каждую операцию.
 
 app.listen(Number(process.env.PORT), '127.0.0.1', () => {
   console.log(`API server listening on port ${process.env.PORT}`);
