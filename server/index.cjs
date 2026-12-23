@@ -4,6 +4,8 @@ const express = require('express');
 const { Pool } = require('pg');
 const cors = require('cors');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const app = express();
 
@@ -151,6 +153,37 @@ function clearSessionCookie(res) {
     `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${COOKIE_SECURE ? '; Secure' : ''}`
   );
 }
+
+const uploadRoot = process.env.UPLOAD_DIR || path.join(__dirname, '..', 'uploads');
+const allowedImageTypes = new Set(['image/jpeg','image/png','image/webp','image/gif']);
+app.use('/uploads', express.static(uploadRoot, {fallthrough:false, maxAge:'7d', immutable:true}));
+
+app.post('/api/admin/storage/game-day-images/:filename', requireAuth, requireAdmin,
+  express.raw({type:[...allowedImageTypes],limit:'8mb'}), async (req,res)=>{
+    const filename=path.basename(String(req.params.filename||''));
+    const ext=path.extname(filename).toLowerCase();
+    const mimeExt={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.gif':'image/gif'};
+    if(!filename||filename==='.'||filename==='..'||!mimeExt[ext]||req.headers['content-type']!==mimeExt[ext]||!Buffer.isBuffer(req.body)||!req.body.length)
+      return res.status(400).json({error:'invalid_image_upload'});
+    try{
+      await fs.promises.mkdir(uploadRoot,{recursive:true});
+      const destination=path.join(uploadRoot,filename);
+      await fs.promises.writeFile(destination,req.body,{flag:'wx'});
+      res.status(201).json({path:filename,fullPath:'/uploads/'+encodeURIComponent(filename)});
+    }catch(e){
+      if(e.code==='EEXIST')return res.status(409).json({error:'image_already_exists'});
+      console.error('Image upload failed:',e.message);res.status(500).json({error:'image_upload_failed'});
+    }
+  });
+
+app.delete('/api/admin/storage/game-day-images/:filename', requireAuth, requireAdmin, async (req,res)=>{
+  const filename=path.basename(String(req.params.filename||''));
+  if(!filename||filename==='.'||filename==='..')return res.status(400).json({error:'invalid_image_path'});
+  try{
+    await fs.promises.unlink(path.join(uploadRoot,filename));
+    res.json({success:true,path:filename});
+  }catch(e){if(e.code==='ENOENT')return res.status(404).json({error:'image_not_found'});console.error('Image delete failed:',e.message);res.status(500).json({error:'image_delete_failed'});}
+});
 
 app.get('/api/health', async (req, res) => {
   try {
