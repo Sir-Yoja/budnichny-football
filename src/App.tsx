@@ -1237,144 +1237,83 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,engine,on
   };
   const ratingFor=(x:any)=>{ if(!x.teamId || !engine?.dayRatingForEntry) return 5; const value=Number(engine.dayRatingForEntry({game_day_id:dayId,team_id:Number(x.teamId),player_id:Number(x.playerId),goals:Number(x.goals)||0,assists:Number(x.assists)||0,conceded:Number(x.conceded)||0,own_goals:Number(x.ownGoals)||0,saves:Number(x.saves)||0,goalkeeper:!!x.goalkeeper},gameDraft)); return Number.isFinite(value)?value:5; };
   const save=async()=>{
-    if(!engine?.sb){setError('Нет подключения к базе данных.');return;}
     if(!date){setError('Укажи дату игрового дня.');return;}
-    if(gameDraft.some(g=>!g.team_a_id||!g.team_b_id||String(g.team_a_id)===String(g.team_b_id)||!teamDraft.some(t=>String(t.id)===String(g.team_a_id))||!teamDraft.some(t=>String(t.id)===String(g.team_b_id)))){setError('В каждой игре должны быть две разные существующие команды.');return;}
-    for(let i=0;i<gameDraft.length;i++){const g=gameDraft[i];if(!isNonNegativeInteger(g.score_a)||!isNonNegativeInteger(g.score_b)){setError(`Проверь счёт в игре №${i+1}: нужны целые неотрицательные числа.`);return;}}
+    if(gameDraft.some(g=>!g.team_a_id||!g.team_b_id||String(g.team_a_id)===String(g.team_b_id)||!teamDraft.some(t=>String(t.id)===String(g.team_a_id))||!teamDraft.some(t=>String(t.id)===String(g.team_b_id)))){
+      setError('В каждой игре должны быть две разные существующие команды.');return;
+    }
+    for(let i=0;i<gameDraft.length;i++){
+      const g=gameDraft[i];
+      if(!isNonNegativeInteger(g.score_a)||!isNonNegativeInteger(g.score_b)){setError(`Проверь счёт в игре №${i+1}: нужны целые неотрицательные числа.`);return;}
+    }
+    if(teamDraft.length!==teamMode||teamMode<2||teamMode>4){setError('Выбери режим игрового дня: 2, 3 или 4 команды.');return;}
     const statFields:Array<['goals'|'assists'|'conceded'|'ownGoals'|'saves',string]>=[['goals','голы'],['assists','передачи'],['conceded','пропущенные мячи'],['ownGoals','автоголы'],['saves','сейвы']];
     for(const x of playerDraft){if(!x.teamId)continue;for(const [key,label] of statFields){if(!isNonNegativeInteger(x[key]??0)){setError(`У игрока ${players.find(p=>p.id===x.playerId)?.name||x.playerId} поле «${label}» должно быть целым неотрицательным числом.`);return;}}}
-    if(teamDraft.length!==teamMode||teamMode<2||teamMode>4){setError('Выбери режим игрового дня: 2, 3 или 4 команды.');return;}
     const dayCurrent=dayPlayers.filter(x=>String(x.game_day_id)===String(dayId));
-    const dailyRows=playerDraft.filter(x=>x.teamId).map(x=>({game_day_id:dayId,player_id:x.playerId,team_id:Number(x.teamId),goals:Number(x.goals)||0,assists:Number(x.assists)||0,conceded:Number(x.conceded)||0,own_goals:Number(x.ownGoals)||0,saves:Number(x.saves)||0,goalkeeper:!!x.goalkeeper}));
+    const dailyRows=playerDraft.filter(x=>x.teamId).map(x=>({
+      player_id:Number(x.playerId),team_id:Number(x.teamId),goals:Number(x.goals)||0,
+      assists:Number(x.assists)||0,conceded:Number(x.conceded)||0,own_goals:Number(x.ownGoals)||0,
+      saves:Number(x.saves)||0,goalkeeper:!!x.goalkeeper
+    }));
     const oldByPlayer=new Map<string,any>(dayCurrent.map(x=>[String(x.player_id),x]));
     const newByPlayer=new Map<string,any>(dailyRows.map(x=>[String(x.player_id),x]));
     const changedIds=new Set<string>([...oldByPlayer.keys(),...newByPlayer.keys()]);
     const dayStatsChanged=[...changedIds].some(id=>{
-      const a=oldByPlayer.get(id)||{};const b=newByPlayer.get(id)||{};
-      return ['team_id','goals','assists','conceded','own_goals','saves','goalkeeper'].some((k)=>{
-        const keyMap:any={team_id:'team_id',goals:'goals',assists:'assists',conceded:'conceded',own_goals:'own_goals',saves:'saves',goalkeeper:'goalkeeper'};
-        const bk=keyMap[k];const av=k==='team_id'?(a.team_id??''):k==='goalkeeper'?!!a.goalkeeper:Number(a[k])||0;const bv=k==='team_id'?(b[bk]??''):k==='goalkeeper'?!!b[bk]:Number(b[bk])||0;return String(av)!==String(bv);
+      const a=oldByPlayer.get(id)||{},b=newByPlayer.get(id)||{};
+      return ['team_id','goals','assists','conceded','own_goals','saves','goalkeeper'].some(k=>{
+        const av=k==='goalkeeper'?!!a[k]:k==='team_id'?(a[k]??''):Number(a[k])||0;
+        const bv=k==='goalkeeper'?!!b[k]:k==='team_id'?(b[k]??''):Number(b[k])||0;
+        return String(av)!==String(bv);
       });
     });
-    const scoreGoals=gameDraft.reduce((s,g)=>s+Number(g.score_a)+Number(g.score_b),0);
-    const playerGoals=dailyRows.reduce((s,x)=>s+x.goals+x.own_goals,0);
-    const originalGamesForValidation=games.filter(g=>String(g.game_day_id)===String(dayId));
-    const scoresChanged=gameDraft.length!==originalGamesForValidation.length||gameDraft.some(g=>{const old=originalGamesForValidation.find(v=>String(v.id)===String(g.id));return !old||String(old.team_a_id)!==String(g.team_a_id)||String(old.team_b_id)!==String(g.team_b_id)||Number(old.score_a)!==Number(g.score_a)||Number(old.score_b)!==Number(g.score_b);});
+    const scoreGoals=gameDraft.reduce((sum,g)=>sum+Number(g.score_a)+Number(g.score_b),0);
+    const playerGoals=dailyRows.reduce((sum,x)=>sum+x.goals+x.own_goals,0);
+    const oldGames=games.filter(g=>String(g.game_day_id)===String(dayId));
+    const scoresChanged=gameDraft.length!==oldGames.length||gameDraft.some(g=>{
+      const old=oldGames.find(x=>String(x.id)===String(g.id));
+      return !old||String(old.team_a_id)!==String(g.team_a_id)||String(old.team_b_id)!==String(g.team_b_id)||Number(old.score_a)!==Number(g.score_a)||Number(old.score_b)!==Number(g.score_b);
+    });
     if((scoresChanged||dayStatsChanged)&&scoreGoals!==playerGoals&&!window.confirm(`Проверка игрового дня: по табло ${scoreGoals} голов, в статистике игроков ${playerGoals} (включая автоголы). Сохранить несмотря на расхождение?`))return;
+    let clearMatchDetails=false;
+    if(dayStatsChanged){
+      if(!window.confirm('Ты изменяешь итоговую статистику игрового дня. Поматчевые записи этого дня будут удалены, чтобы не смешивать два источника статистики. Продолжить?'))return;
+      clearMatchDetails=true;
+    }
+    if(imageFile&&(!['image/jpeg','image/png','image/webp','image/gif'].includes(imageFile.type)||imageFile.size>8*1024*1024)){
+      setError('Для изображения поддерживаются JPG, PNG, WEBP или GIF размером до 8 МБ.');return;
+    }
     setSaving(true);setError('');
-    let postSaveWarning='';
     try{
-      const [matchRes,dayRes]=await Promise.all([
-        engine.sb.from('game_player_stats').select('*').eq('game_day_id',dayId),
-        engine.sb.from('game_day_players').select('*').eq('game_day_id',dayId)
-      ]);
-      if(matchRes.error)throw matchRes.error;if(dayRes.error)throw dayRes.error;
-      const matchRowsBefore:any[]=matchRes.data||[];const dayRowsBefore:any[]=dayRes.data||[];
-      let clearMatchDetails=false;
-      if(dayStatsChanged&&matchRowsBefore.length){
-        const ok=window.confirm('В этом дне есть статистика по отдельным матчам. Ты изменяешь итоговую статистику дня вручную. Чтобы данные не конфликтовали, поматчевые записи этого дня будут удалены, а дневная статистика сохранится как итоговая. Продолжить?');
-        if(!ok){setSaving(false);return;}
-        clearMatchDetails=true;
-      }
-      const originalGames=games.filter(g=>String(g.game_day_id)===String(dayId));
-      const originalTeams=teams.filter(t=>String(t.game_day_id)===String(dayId));
-      const removedTeamIds=originalTeams.filter(t=>!teamDraft.some(x=>String(x.id)===String(t.id))).map(t=>t.id);
-      let r:any;
-      const insertedTeams:any[]=[];
-      for(let i=0;i<teamDraft.length;i++){
-        const t=teamDraft[i];
-        if(Number(t.id)>0){r=await engine.sb.from('teams').update({name:t.name,color:t.color,sort_order:i+1}).eq('id',t.id);if(r.error)throw r.error;}
-        else {const created=await engine.sb.from('teams').insert({game_day_id:dayId,name:t.name,color:t.color,sort_order:i+1}).select('*').single();if(created.error)throw created.error;insertedTeams.push({temporaryId:t.id,team:created.data});}
-      }
-      const teamIdMap=new Map<string,number>(insertedTeams.map(x=>[String(x.temporaryId),Number(x.team.id)]));
-      const savedTeamId=(id:any)=>teamIdMap.get(String(id))??Number(id);
-      const savedGameDraft=gameDraft.map(g=>({...g,team_a_id:savedTeamId(g.team_a_id),team_b_id:savedTeamId(g.team_b_id)}));
-      const originalIds=new Set(originalGames.map(g=>String(g.id)));
-      const keptIds=new Set(gameDraft.filter(g=>g.id!=null).map(g=>String(g.id)));
-      const removedIds=originalGames.filter(g=>!keptIds.has(String(g.id))).map(g=>g.id);
-      const changedTeamGameIds=gameDraft.filter(g=>{
-        if(g.id==null||!originalIds.has(String(g.id)))return false;
-        const before=originalGames.find(v=>String(v.id)===String(g.id));
-        return !!before&&(String(before.team_a_id)!==String(g.team_a_id)||String(before.team_b_id)!==String(g.team_b_id));
-      }).map(g=>g.id);
-      let clearChangedGameStats=false;
-      if(!dayStatsChanged&&matchRowsBefore.length&&changedTeamGameIds.length){
-        const ok=window.confirm('Ты меняешь состав команд в уже заполненных матчах. Поматчевая статистика только этих игр будет удалена, чтобы не привязать голы и сейвы к неправильной команде. После сохранения её нужно будет внести заново. Продолжить?');
-        if(!ok){setSaving(false);return;}
-        clearChangedGameStats=true;
-      }
-      r=await engine.sb.from('game_days').update({game_date:date,game_time:time||null,place:place||null}).eq('id',dayId);if(r.error)throw r.error;
-      // Update retained games and create new games first. Existing IDs are kept so per-match stats remain linked.
-      for(let i=0;i<savedGameDraft.length;i++){
-        const g=savedGameDraft[i];const payload={game_day_id:dayId,team_a_id:Number(g.team_a_id),team_b_id:Number(g.team_b_id),score_a:Number(g.score_a),score_b:Number(g.score_b),game_order:i+1};
-        if(g.id!=null&&originalIds.has(String(g.id))){r=await engine.sb.from('games').update(payload).eq('id',g.id);if(r.error)throw r.error;}
-        else {r=await engine.sb.from('games').insert(payload);if(r.error)throw r.error;}
-      }
-      if(dayStatsChanged||!matchRowsBefore.length){
-        const mappedDailyRows=dailyRows.map(x=>({...x,team_id:savedTeamId(x.team_id)}));
-        if(mappedDailyRows.length){r=await engine.sb.from('game_day_players').upsert(mappedDailyRows,{onConflict:'game_day_id,player_id'});if(r.error)throw r.error;}
-        const selectedIds=new Set(dailyRows.map(x=>String(x.player_id)));const removedPlayerIds=dayRowsBefore.filter(x=>!selectedIds.has(String(x.player_id))).map(x=>x.player_id);
-        if(removedPlayerIds.length){r=await engine.sb.from('game_day_players').delete().eq('game_day_id',dayId).in('player_id',removedPlayerIds);if(r.error)throw r.error;}
-      }
-      // Only remove detailed match rows after game metadata and any replacement day totals saved successfully.
-      if(clearMatchDetails){r=await engine.sb.from('game_player_stats').delete().eq('game_day_id',dayId);if(r.error)throw r.error;}
-      else {
-        const statGameIds=[...new Set([...removedIds,...(clearChangedGameStats?changedTeamGameIds:[])].map(Number))];
-        if(statGameIds.length){r=await engine.sb.from('game_player_stats').delete().in('game_id',statGameIds);if(r.error)throw r.error;}
-      }
-      if(removedIds.length){r=await engine.sb.from('games').delete().in('id',removedIds);if(r.error)throw r.error;}
-      if(removedTeamIds.length){r=await engine.sb.from('teams').delete().in('id',removedTeamIds);if(r.error)throw r.error;}
-      if(!dayStatsChanged&&matchRowsBefore.length){
-        const teamsConsistent=!!engine.matchStatsHaveConsistentTeams?.(matchRowsBefore);
-        const safe=teamsConsistent&&(!engine.hasNonZeroDayStats?.(dayRowsBefore)||!!engine.dayTotalsMatchMatchStats?.(dayRowsBefore,matchRowsBefore));
-        const completeNow=engine.isDayMatchStatsComplete?await engine.isDayMatchStatsComplete(Number(dayId)):false;
-        if(safe&&completeNow){
-          const zeroIds=matchRowsBefore.filter(x=>removedIds.some((id:any)=>String(id)===String(x.game_id))).map(x=>x.player_id);
-          const sync=await engine.syncDayAggregateFromMatchStats?.(Number(dayId),{force:true,zeroPlayerIds:zeroIds});
-          if(sync?.synced===false)postSaveWarning='Матчи обновлены, но дневные итоги не синхронизированы из-за конфликта команды или статистики. Проверь данные вручную.';
-        }else if(!safe){
-          postSaveWarning='Матчи и команды обновлены. Дневные итоги оставлены без изменений, потому что они не совпадают с поматчевой статистикой.';
-        }else{
-          postSaveWarning='Матчи обновлены, но дневные итоги оставлены без изменений: не все текущие матчи имеют полную поматчевую статистику. Заполни оставшиеся игры, затем синхронизируй итоги.';
+      await apiRequest('/api/admin/game-days/'+dayId+'/complete',{
+        method:'PUT',
+        body:JSON.stringify({
+          game_date:date,game_time:time||null,place:place||null,
+          teams:teamDraft.map((t,i)=>({id:t.id,name:t.name,color:t.color,sort_order:i+1})),
+          games:gameDraft.map((g,i)=>({id:g.id,team_a_id:g.team_a_id,team_b_id:g.team_b_id,score_a:Number(g.score_a),score_b:Number(g.score_b),game_order:i+1})),
+          players:dailyRows,clear_match_details:clearMatchDetails,clear_changed_game_stats:true
+        })
+      });
+      if(imageFile){
+        const mimeToExt:Record<string,string>={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'};
+        const filename=`game-day-${dayId}-${Date.now()}-${Math.random().toString(36).slice(2,8)}.${mimeToExt[imageFile.type]}`;
+        const uploaded=await fetch('/api/admin/storage/game-day-images/'+encodeURIComponent(filename),{
+          method:'POST',credentials:'same-origin',headers:{'Content-Type':imageFile.type},body:imageFile
+        });
+        const uploadData=await uploaded.json().catch(()=>({}));
+        if(!uploaded.ok)throw new Error(uploadData.error||'image_upload_failed');
+        await apiPatch('/api/admin/game-days/'+dayId+'/image',{image_path:filename});
+        if(currentImagePath){
+          const oldName=String(currentImagePath).split('/').pop();
+          if(oldName)await apiRequest('/api/admin/storage/game-day-images/'+encodeURIComponent(oldName),{method:'DELETE'});
         }
-      }
-      // Изображение игрового дня загружается напрямую из нового интерфейса через Supabase Storage.
-      // Ошибка картинки не отменяет сохранение даты, команд, матчей и статистики.
-      if(!imageFile&&removeImage&&currentImagePath){
-        const cleared=await engine.sb.from('game_days').update({image_url:null,image_path:null}).eq('id',dayId);
-        if(cleared.error) postSaveWarning=(postSaveWarning?postSaveWarning+' ':'')+'Не удалось отвязать старую картинку: '+cleared.error.message;
-        else {
-          const removed=await engine.sb.storage.from('game-day-images').remove([currentImagePath]);
-          if(removed.error) postSaveWarning=(postSaveWarning?postSaveWarning+' ':'')+'Ссылка на картинку удалена, но файл в хранилище остался: '+removed.error.message;
-        }
-      } else if(imageFile){
-        try{
-          const mimeToExt:Record<string,string>={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'};
-          const ext=mimeToExt[imageFile.type];
-          if(!ext) throw new Error('Поддерживаются JPG, PNG, WEBP и GIF.');
-          if(imageFile.size>10*1024*1024) throw new Error('Размер изображения превышает 10 МБ.');
-          const path=`game-days/${dayId}-${Date.now()}-${Math.random().toString(36).slice(2,9)}.${ext}`;
-          const uploaded=await engine.sb.storage.from('game-day-images').upload(path,imageFile,{upsert:false,contentType:imageFile.type,cacheControl:'3600'});
-          if(uploaded.error) throw uploaded.error;
-          const publicUrl=engine.sb.storage.from('game-day-images').getPublicUrl(path).data.publicUrl;
-          const linked=await engine.sb.from('game_days').update({image_url:publicUrl,image_path:path}).eq('id',dayId);
-          if(linked.error){
-            await engine.sb.storage.from('game-day-images').remove([path]);
-            throw linked.error;
-          }
-          if(currentImagePath){
-            const removed=await engine.sb.storage.from('game-day-images').remove([currentImagePath]);
-            if(removed.error) postSaveWarning=(postSaveWarning?postSaveWarning+' ':'')+'Новая картинка сохранена, но старая осталась в хранилище: '+removed.error.message;
-          }
-        }catch(imageError:any){
-          postSaveWarning=(postSaveWarning?postSaveWarning+' ':'')+'Игровой день сохранён, но картинка не загрузилась: '+(imageError?.message||'неизвестная ошибка');
-        }
+      }else if(removeImage&&currentImagePath){
+        await apiRequest('/api/admin/game-days/'+dayId+'/image',{method:'DELETE',body:JSON.stringify({image_path:currentImagePath})});
       }
       await onSaved();
-    }catch(e:any){try{await engine.loadPlayers?.();await engine.loadDays?.();}catch{}setError(`Не удалось полностью завершить сохранение: ${e?.message||'ошибка базы данных'}. Часть изменений могла сохраниться; проверь игровой день перед повторной попыткой.`);setSaving(false);return;}
-    setSaving(false);
-    onClose();
-    if(postSaveWarning)window.alert(postSaveWarning);
+      setSaving(false);onClose();
+    }catch(e:any){
+      setSaving(false);
+      setError(`Не удалось сохранить игровой день: ${e?.message||'ошибка Beget API'}.`);
+    }
   };
   const setMode=(count:number)=>{const next=teamDraft.slice(0,count);for(let i=next.length;i<count;i++){const presets=[['Пунктуальные','#FFFFFF'],['Сообразительные','#383838'],['Красивые','#E53935'],['Стильные','#FDD835']];const [name,color]=presets[i];next.push({id:-(i+1),game_day_id:dayId,name,color,sort_order:i+1});}const removed=teamDraft.slice(count);const blocked=removed.some(t=>Number(t.id)>0&&(games.some(g=>String(g.game_day_id)===String(dayId)&&(String(g.team_a_id)===String(t.id)||String(g.team_b_id)===String(t.id)))||dayPlayers.some(p=>String(p.game_day_id)===String(dayId)&&String(p.team_id)===String(t.id))));if(blocked){window.alert('Нельзя уменьшить число команд: у удаляемой команды уже есть матчи или игроки. Сначала убери их из состава и матчей.');return;}const removedIds=removed.map(t=>String(t.id));setTeamMode(count);setTeamDraft(next);setGameDraft(prev=>prev.filter(g=>!removedIds.includes(String(g.team_a_id))&&!removedIds.includes(String(g.team_b_id))));setPlayerDraft(prev=>prev.map(x=>removedIds.includes(String(x.teamId))?{...x,teamId:''}:x));};
   const addGame=()=>{if(teamDraft.length<2)return;setGameDraft(prev=>[...prev,{game_day_id:dayId,team_a_id:teamDraft[0].id,team_b_id:teamDraft[1].id,score_a:0,score_b:0,game_order:prev.length+1}]);};
