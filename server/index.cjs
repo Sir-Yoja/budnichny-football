@@ -1232,6 +1232,48 @@ app.patch('/api/admin/players/:id/debuff', requireAuth, requireAdmin, async (req
   }
 });
 
+app.patch('/api/admin/teams/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  const {name,color,sort_order}=req.body||{};
+  if(!Number.isSafeInteger(id)||id<=0||
+    (name!==undefined&&(typeof name!=='string'||!name.trim()||name.trim().length>80))||
+    (color!==undefined&&color!==null&&typeof color!=='string')||
+    (sort_order!==undefined&&(!Number.isSafeInteger(Number(sort_order))||Number(sort_order)<0)))
+    return res.status(400).json({error:'invalid_team_update'});
+  try{
+    const result=await db.query(`
+      UPDATE public.teams SET name=COALESCE($2,name),
+        color=CASE WHEN $3::boolean THEN $4 ELSE color END,
+        sort_order=COALESCE($5,sort_order)
+      WHERE id=$1
+      RETURNING id,game_day_id,name,color,sort_order,created_at
+    `,[id,name?.trim()??null,color!==undefined,color??null,sort_order===undefined?null:Number(sort_order)]);
+    if(!result.rows.length)return res.status(404).json({error:'team_not_found'});
+    res.json(result.rows[0]);
+  }catch(error){
+    console.error('Team update failed:',error.message);
+    res.status(500).json({error:'team_update_failed'});
+  }
+});
+
+app.delete('/api/admin/games/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({error:'invalid_game_id'});
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    const result=await client.query('DELETE FROM public.games WHERE id=$1 RETURNING id',[id]);
+    if(!result.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'game_not_found'});}
+    await client.query('DELETE FROM public.game_player_stats WHERE game_id=$1',[id]);
+    await client.query('COMMIT');
+    res.json({success:true,id});
+  }catch(error){
+    await client.query('ROLLBACK');
+    console.error('Game deletion failed:',error.message);
+    res.status(500).json({error:'game_deletion_failed'});
+  }finally{client.release();}
+});
+
 app.get('/api/account', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
