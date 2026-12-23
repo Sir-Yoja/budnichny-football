@@ -1,140 +1,18 @@
-name: Deploy to GitHub Pages # Beget deployment enabled
-
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
-
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      # legacy.html contains large base64-embedded background images. Move
-      # them to ordinary static files so the HTML stays small and browsers
-      # can cache the images independently.
-      - name: Extract embedded images from legacy page
-        run: |
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs';
-          import path from 'node:path';
-
-          const htmlPath = 'public/legacy.html';
-          let html = fs.readFileSync(htmlPath, 'utf8');
-          const assetDir = 'public/legacy-assets';
-          fs.mkdirSync(assetDir, { recursive: true });
-
-          const extracted = new Map();
-          const pattern = /data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)/g;
-          html = html.replace(pattern, (dataUri, format, encoded) => {
-            if (extracted.has(dataUri)) return extracted.get(dataUri);
-            const extension = format === 'jpeg' ? 'jpg' : format;
-            const filename = `embedded-${extracted.size + 1}.${extension}`;
-            fs.writeFileSync(path.join(assetDir, filename), Buffer.from(encoded, 'base64'));
-            const publicUrl = `./legacy-assets/${filename}`;
-            extracted.set(dataUri, publicUrl);
-            return publicUrl;
-          });
-
-          fs.writeFileSync(htmlPath, html);
-          console.log(`Extracted ${extracted.size} embedded image(s) from legacy.html`);
-          NODE
-
-      - name: Build
-        run: npm run build
-
-      - name: Setup GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload build
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: ./dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-
-  deploy-beget:
-    needs: build
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Deploy application to Beget VPS
-        env:
-          BEGET_SSH_KEY_B64: ${{ secrets.BEGET_SSH_KEY_B64 }}
-        run: |
-          test -n "$BEGET_SSH_KEY_B64" || (echo "Missing BEGET_SSH_KEY_B64 secret" && exit 1)
-          install -m 700 -d ~/.ssh
-          printf '%s' "$BEGET_SSH_KEY_B64" | base64 --decode > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -H 159.194.225.204 >> ~/.ssh/known_hosts 2>/dev/null
-          chmod 600 ~/.ssh/known_hosts
-          ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes root@159.194.225.204 '
-            set -e
-            cd /var/www/budnichny-football
-            git config core.sshCommand "ssh -i /root/.ssh/id_ed25519_github -o IdentitiesOnly=yes"
-            git fetch origin main
-            git pull --ff-only origin main
-            npm ci --no-audit --no-fund
-            npm install --no-save --package-lock=false --no-audit --no-fund sharp@0.34.5
-            npm run build
-            touch server/.env
-            chmod 600 server/.env
-            if ! grep -qE "^ADMIN_CODE_PEPPER=.{32,}" server/.env; then
-              echo "ADMIN_CODE_PEPPER=$(openssl rand -hex 32)" >> server/.env
-            fi
-            if grep -qE "^ADMIN_CODE_PEPPER=.{32,}" server/.env; then echo ADMIN_CODE_PEPPER=configured; else echo ADMIN_CODE_PEPPER=MISSING; fi
-            if grep -qE "^RESEND_API_KEY=.+" server/.env; then echo RESEND_API_KEY=configured; else echo RESEND_API_KEY=MISSING; fi
-            systemctl restart budnichny-football-api
-            systemctl reload nginx
-            healthy=false
-            for attempt in $(seq 1 15); do
-              if curl -fsS -H "Host: tvoi-bf.ru" http://127.0.0.1/api/health; then
-                healthy=true
-                break
-              fi
-              sleep 2
-            done
-            if [ "$healthy" != "true" ]; then
-              echo "API health check failed after restart"
-              journalctl -u budnichny-football-api -n 40 --no-pager
+            echo "Homepage returned HTTP 200 and contains the React root."
+            echo "Checking local POST routing for the Beget login endpoint..."
+            local_login_status="$(curl -sS -o /tmp/bf-login-local.txt -w "%{http_code}" -X POST -H "Host: tvoi-bf.ru" -H "Content-Type: application/json" --data '{}' http://127.0.0.1/api/auth/login)"
+            echo "Local POST /api/auth/login HTTP: $local_login_status"
+            if [ "$local_login_status" = "405" ] || [ "$local_login_status" = "000" ]; then
+              cat /tmp/bf-login-local.txt
+              echo "Local login POST is not reaching the Express endpoint."
+              nginx -T 2>&1 | grep -nE "server_name|location /api|limit_except|proxy_pass" | tail -n 80 || true
               exit 1
             fi
-            echo "Verifying homepage response on Beget..."
-            homepage="$(curl -fsS --retry 5 --retry-delay 2 -H "Host: tvoi-bf.ru" http://127.0.0.1/)"
-            printf "%s" "$homepage" | grep -q "<div id=\"root\"" || (echo "Homepage HTML is missing the React root" && exit 1)
-            echo "Homepage returned HTTP 200 and contains the React root."
-          '
-          
+            echo "Checking public POST routing for the Beget login endpoint..."
+            public_login_status="$(curl -sS --max-time 15 -o /tmp/bf-login-public.txt -w "%{http_code}" -X POST -H "Content-Type: application/json" --data '{}' https://tvoi-bf.ru/api/auth/login || true)"
+            echo "Public POST /api/auth/login HTTP: $public_login_status"
+            if [ "$public_login_status" = "405" ]; then
+              cat /tmp/bf-login-public.txt
+              echo "Public domain is blocking POST requests to the API."
+              exit 1
+            fi
