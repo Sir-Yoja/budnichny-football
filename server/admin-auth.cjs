@@ -38,73 +38,75 @@ function verifyPassword(password, salt, hash) {
   const expected = Buffer.from(hash, 'hex');
   return expected.length === actual.length && crypto.timingSafeEqual(actual, expected);
 }
+
+function base32Encode(buffer) {
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits=0,value=0,out='';
+  for(const byte of buffer){value=(value<<8)|byte;bits+=8;while(bits>=5){out+=alphabet[(value>>>(bits-5))&31];bits-=5;}}
+  if(bits)out+=alphabet[(value<<(5-bits))&31];
+  return out;
+}
+function base32Decode(input) {
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits=0,value=0;const out=[];
+  for(const ch of String(input).toUpperCase().replace(/=+$/,'').replace(/\\s/g,'')){const n=alphabet.indexOf(ch);if(n<0)throw new Error('Invalid base32 secret');value=(value<<5)|n;bits+=5;if(bits>=8){out.push((value>>>(bits-8))&255);bits-=8;}}
+  return Buffer.from(out);
+}
+function totp(secret, time=Date.now()) {
+  const counter=Math.floor(time/30000);const msg=Buffer.alloc(8);msg.writeBigUInt64BE(BigInt(counter));
+  const h=crypto.createHmac('sha1',base32Decode(secret)).update(msg).digest();const o=h[h.length-1]&15;
+  const n=(h.readUInt32BE(o)&0x7fffffff)%1000000;return String(n).padStart(6,'0');
+}
+function verifyTotp(secret, code) {
+  if(!/^\\d{6}$/.test(String(code)))return false;
+  const now=Date.now();for(let w=-1;w<=1;w++){if(crypto.timingSafeEqual(Buffer.from(totp(secret,now+w*30000)),Buffer.from(String(code))))return true;}return false;
+}
+function encryptionKey() {
+  const value=process.env.ADMIN_TOTP_ENCRYPTION_KEY||'';
+  if(!/^[a-f0-9]{64}$/i.test(value))throw new Error('ADMIN_TOTP_ENCRYPTION_KEY must be 32-byte hex');
+  return Buffer.from(value,'hex');
+}
+function encryptSecret(value) {
+  const iv=crypto.randomBytes(12);const cipher=crypto.createCipheriv('aes-256-gcm',encryptionKey(),iv);
+  const data=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);
+  return [iv.toString('hex'),cipher.getAuthTag().toString('hex'),data.toString('hex')].join(':');
+}
+function decryptSecret(value) {
+  const [iv,tag,data]=String(value||'').split(':');if(!iv||!tag||!data)throw new Error('Invalid encrypted TOTP secret');
+  const decipher=crypto.createDecipheriv('aes-256-gcm',encryptionKey(),Buffer.from(iv,'hex'));decipher.setAuthTag(Buffer.from(tag,'hex'));
+  return Buffer.concat([decipher.update(Buffer.from(data,'hex')),decipher.final()]).toString('utf8');
+}
+
 function registerAdminAuth(app, db) {
-  app.post('/api/admin-auth/login', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const password = req.body?.password;
-    if (!email || typeof password !== 'string' || password.length < 12 || password.length > 1024)
-      return res.status(400).json({ error: 'invalid_credentials', message: 'Проверь email и пароль (не менее 12 символов).' });
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
-    const recent = (attempts.get(ip) || []).filter(t => t > now - 15 * 60 * 1000);
-    if (recent.length >= 8) return res.status(429).json({ error: 'rate_limited', message: 'Слишком много попыток. Попробуй позже.' });
-    recent.push(now); attempts.set(ip, recent);
-    try {
-      const q = await db.query('SELECT id,email,password_salt,password_hash FROM public.admin_users WHERE lower(email)=lower($1) AND is_active=true LIMIT 1', [email]);
-      const user = q.rows[0];
-      if (!user || !verifyPassword(password, user.password_salt, user.password_hash))
-        return res.status(401).json({ error: 'invalid_credentials', message: 'Неверный email или пароль.' });
+
+  app.post('/api/admin-auth/login', async (req,res)=>{
+    res.setHeader('Cache-Control','no-store');
+    const email=String(req.body?.email||'').trim().toLowerCase(), password=req.body?.password;
+    if(!email||typeof password!=='string'||password.length<12||password.length>1024)
+      return res.status(400).json({error:'invalid_credentials',message:'Проверь email и пароль (не менее 12 символов).'});
+    const ip=req.ip||req.socket.remoteAddress||'unknown', now=Date.now();
+    const recent=(attempts.get(ip)||[]).filter(t=>t>now-15*60*1000);
+    if(recent.length>=8)return res.status(429).json({error:'rate_limited',message:'Слишком много попыток. Попробуй позже.'});
+    recent.push(now);attempts.set(ip,recent);
+    try{
+      const q=await db.query('SELECT id,email,password_salt,password_hash,totp_secret_enc,totp_pending_secret_enc FROM public.admin_users WHERE lower(email)=lower($1) AND is_active=true LIMIT 1',[email]);
+      const user=q.rows[0];
+      if(!user||!verifyPassword(password,user.password_salt,user.password_hash))return res.status(401).json({error:'invalid_credentials',message:'Неверный email или пароль.'});
       attempts.delete(ip);
-      const old = cookie(req, COOKIE);
-      if (old) await db.query('UPDATE public.admin_sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL', [sha(old)]);
-      const token = crypto.randomBytes(32).toString('hex');
-      const sessionId = crypto.randomUUID();
-      await db.query('INSERT INTO public.admin_sessions(admin_user_id,token_hash,expires_at) VALUES($1,$2,now()+interval \'14 days\')', [user.id, sha(token)]);
-      setCookie(res, token);
-      const code = crypto.randomInt(0, 1000000).toString().padStart(6, '0');
-      const pepperHash = codeHash(code);
-      await db.query('DELETE FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2', [user.id, sessionId]);
-      await db.query('INSERT INTO public.admin_login_codes(admin_user_id,session_id,code_hash,expires_at) VALUES($1,$2,$3,now()+interval \'5 minutes\')', [user.id, sessionId, pepperHash]);
-      // Session ID is bound to the session row via the cookie's hashed token.
-      await db.query('UPDATE public.admin_sessions SET id=$2 WHERE token_hash=$1', [sha(token), sessionId]);
-      const provider = String(process.env.ADMIN_EMAIL_PROVIDER || 'rusender').toLowerCase();
-      const tokenKey = process.env.RUSENDER_API_TOKEN;
-      const keyId = String(process.env.RUSENDER_KEY_ID || '');
-      const from = process.env.RUSENDER_FROM_EMAIL || 'no-reply@tvoi-bf.ru';
-      const to = process.env.ADMIN_EMAIL || user.email;
-      let sent = false;
-      if (provider === 'rusender' && tokenKey) {
-        const mail = {to:{email:to},from:{email:from,name:process.env.RUSENDER_FROM_NAME||'Budnichny Football'},subject:'Код входа в админку — Будничный футбол',text:'Код входа: '+code+'. Действует 5 минут.'};
-        const isNewToken = tokenKey.startsWith('rs_ck_v1_');
-        const endpoint = isNewToken
-          ? (/^\d+$/.test(keyId) ? 'https://api.rusender.ru/api/v1/external-mails/send/' + keyId : null)
-          : 'https://api.rusender.ru/api/v1/external-mails/send';
-        if (endpoint) {
-          const headers = {'Content-Type':'application/json',Accept:'application/json'};
-          if (isNewToken) headers.Authorization = 'Bearer ' + tokenKey;
-          else headers['X-Api-Key'] = tokenKey;
-          const response = await fetch(endpoint, {
-            method:'POST', headers, signal:AbortSignal.timeout(15000),
-            body:JSON.stringify({idempotencyKey:'bf-admin-login-'+sessionId,mail})
-          });
-          const responseText = await response.text();
-          sent = response.ok;
-          if (!sent) console.error('RuSender rejected admin code email:', response.status, responseText.slice(0,1000));
-        } else {
-          console.error('RuSender configuration invalid: new API token requires numeric RUSENDER_KEY_ID');
-        }
+      const old=cookie(req,COOKIE);if(old)await db.query('UPDATE public.admin_sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL',[sha(old)]);
+      const token=crypto.randomBytes(32).toString('hex'), sessionId=crypto.randomUUID();
+      await db.query('INSERT INTO public.admin_sessions(id,admin_user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval \'14 days\')',[sessionId,user.id,sha(token)]);
+      setCookie(res,token);
+      await db.query('DELETE FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2',[user.id,sessionId]);
+      await db.query('INSERT INTO public.admin_login_codes(admin_user_id,session_id,code_hash,expires_at) VALUES($1,$2,$3,now()+interval \'10 minutes\')',[user.id,sessionId,sha(crypto.randomBytes(32).toString('hex'))]);
+      if(user.totp_secret_enc){
+        return res.json({success:true,stage:'totp',user:{id:user.id,email:user.email}});
       }
-      if (!sent) {
-        await db.query('UPDATE public.admin_sessions SET revoked_at=now() WHERE id=$1', [sessionId]);
-        clearCookie(res);
-        return res.status(503).json({error:'email_delivery_failed',message:'Не удалось отправить код подтверждения.'});
-      }
-      return res.json({success:true,stage:'code',expires_in:300,user:{id:user.id,email:user.email}});
-    } catch (e) {
-      console.error('New admin login failed:', e.message);
-      return res.status(503).json({error:'admin_auth_unavailable',message:'Сервис входа временно недоступен.'});
-    }
+      let secret;
+      if(user.totp_pending_secret_enc)secret=decryptSecret(user.totp_pending_secret_enc);
+      else {secret=base32Encode(crypto.randomBytes(20));await db.query('UPDATE public.admin_users SET totp_pending_secret_enc=$2 WHERE id=$1',[user.id,encryptSecret(secret)]);}
+      const issuer='Budnichny Football', label=encodeURIComponent(issuer+':'+user.email);
+      const otpauth='otpauth://totp/'+label+'?secret='+secret+'&issuer='+encodeURIComponent(issuer)+'&algorithm=SHA1&digits=6&period=30';
+      return res.json({success:true,stage:'setup',secret,otpauth,user:{id:user.id,email:user.email}});
+    }catch(e){console.error('Admin password login failed:',e.message);clearCookie(res);return res.status(503).json({error:'admin_auth_unavailable',message:'Сервис входа временно недоступен.'});}
   });
 
   async function current(req) {
@@ -118,24 +120,34 @@ function registerAdminAuth(app, db) {
     return q.rows[0];
   }
 
-  app.post('/api/admin-auth/verify', async (req,res) => {
+
+  app.post('/api/admin-auth/verify',async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
-    try {
-      const user = await current(req);
-      const code = String(req.body?.code || '');
-      if (!user) return res.status(401).json({error:'session_expired'});
-      if (!/^\d{6}$/.test(code)) return res.status(400).json({error:'invalid_code'});
-      const q = await db.query('SELECT id,code_hash,expires_at,attempts,verified_at FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2 ORDER BY created_at DESC LIMIT 1', [user.id,user.session_id]);
-      const row=q.rows[0];
-      if (!row || row.verified_at || new Date(row.expires_at)<=new Date() || row.attempts>=5)
-        return res.status(400).json({error:'code_expired',message:'Код истёк. Войди заново.'});
-      if (row.code_hash !== codeHash(code)) {
-        await db.query('UPDATE public.admin_login_codes SET attempts=attempts+1 WHERE id=$1',[row.id]);
-        return res.status(400).json({error:'invalid_code',message:'Неверный код.'});
+    try{
+      const user=await current(req), code=String(req.body?.code||'').trim();
+      if(!user)return res.status(401).json({error:'session_expired',message:'Сессия истекла. Войди заново.'});
+      if(!/^\\d{6}$/.test(code))return res.status(400).json({error:'invalid_code',message:'Введи шестизначный код.'});
+      const q=await db.query('SELECT id,totp_secret_enc,totp_pending_secret_enc,backup_codes FROM public.admin_users WHERE id=$1 AND is_active=true',[user.id]);
+      const admin=q.rows[0];if(!admin)return res.status(401).json({error:'admin_missing'});
+      const isSetup=!admin.totp_secret_enc;
+      const encrypted=isSetup?admin.totp_pending_secret_enc:admin.totp_secret_enc;
+      if(!encrypted)return res.status(409).json({error:'totp_setup_required',message:'Нужно настроить приложение-аутентификатор.'});
+      const secret=decryptSecret(encrypted);
+      let backupCodes=null;
+      if(!verifyTotp(secret,code)){
+        const hashes=Array.isArray(admin.backup_codes)?admin.backup_codes:[];
+        const hashed=sha(code);
+        if(!hashes.includes(hashed))return res.status(400).json({error:'invalid_code',message:'Неверный код. Проверь время на телефоне.'});
+        await db.query('UPDATE public.admin_users SET backup_codes=$2::jsonb WHERE id=$1',[user.id,JSON.stringify(hashes.filter(x=>x!==hashed))]);
       }
-      await db.query('UPDATE public.admin_login_codes SET verified_at=now() WHERE id=$1',[row.id]);
-      return res.json({success:true,verified:true});
-    } catch(e) { console.error('Admin code verification failed:',e.message); return res.status(500).json({error:'verification_failed'}); }
+      if(isSetup){
+        const generated=Array.from({length:10},()=>crypto.randomBytes(5).toString('hex').toUpperCase());
+        backupCodes=generated;
+        await db.query('UPDATE public.admin_users SET totp_secret_enc=totp_pending_secret_enc,totp_pending_secret_enc=NULL,backup_codes=$2::jsonb,password_changed_at=COALESCE(password_changed_at,now()) WHERE id=$1',[user.id,JSON.stringify(generated.map(sha))]);
+      }
+      await db.query('UPDATE public.admin_login_codes SET verified_at=now() WHERE admin_user_id=$1 AND session_id=$2',[user.id,user.session_id]);
+      return res.json({success:true,verified:true,backup_codes:backupCodes});
+    }catch(e){console.error('Admin authenticator verification failed:',e.message);return res.status(500).json({error:'verification_failed',message:'Не удалось проверить код аутентификатора.'});}
   });
 
   app.get('/api/admin-auth/session', async (req,res) => {
