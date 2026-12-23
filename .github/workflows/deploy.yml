@@ -117,6 +117,7 @@ jobs:
             npm install --no-save --package-lock=false --no-audit --no-fund sharp@0.34.5
             npm run build
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_auth.sql
+            sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_player_debuff_fields.sql
             touch server/.env
             chmod 600 server/.env
             if ! grep -qE "^ADMIN_CODE_PEPPER=.{32,}" server/.env; then
@@ -185,7 +186,7 @@ jobs:
               exit 1
             fi
             echo "Recent administrator-authentication errors (message only):"
-            journalctl -u budnichny-football-api --since "2 hours ago" --no-pager 2>/dev/null | grep -E "Admin password login failed|Admin authenticator verification failed|admin_auth_check_failed|session_check_failed|Authentication middleware failed|error:" | tail -n 80 || true
+            journalctl -u budnichny-football-api --since "2 hours ago" --no-pager 2>/dev/null | grep -E "Admin password login failed|Admin authenticator verification failed|Player debuff update failed|admin_auth_check_failed|session_check_failed|Authentication middleware failed|error:" | tail -n 80 || true
             echo "Administrator account readiness (counts only):"
             sudo -u postgres psql -d budnichny_football -Atc "SELECT count(*) FILTER (WHERE is_active), count(*) FROM public.admin_users;"
           '
