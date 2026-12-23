@@ -33,3 +33,6 @@ CREATE TABLE IF NOT EXISTS public.admin_login_codes (
 );
 CREATE INDEX IF NOT EXISTS admin_login_codes_lookup_idx
   ON public.admin_login_codes(admin_user_id, session_id, created_at DESC);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_users, public.admin_sessions, public.admin_login_codes TO bf_app;
+GRANT USAGE, SELECT ON SEQUENCE public.admin_login_codes_id_seq TO bf_app;
