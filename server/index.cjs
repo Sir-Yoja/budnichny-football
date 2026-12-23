@@ -728,6 +728,22 @@ app.patch('/api/admin/game-days/:id/image', requireAuth, requireAdmin, async (re
   }catch(e){console.error('Game day image update failed:',e.message);res.status(500).json({error:'game_day_image_update_failed'});}
 });
 
+app.delete('/api/admin/game-days/:id/image', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_game_day_id'});
+  try{
+    const result=await db.query('UPDATE public.game_days SET image_url=NULL,image_path=NULL WHERE id=$1 RETURNING id,image_path',[id]);
+    if(!result.rows.length)return res.status(404).json({error:'game_day_not_found'});
+    const oldPath=String(req.body?.image_path||'');
+    const filename=path.basename(oldPath);
+    if(filename&&filename!=='.'&&filename!=='..'){
+      try{await fs.promises.unlink(path.join(uploadRoot,filename));}
+      catch(e){if(e.code!=='ENOENT')console.warn('Old game-day image cleanup failed:',e.message);}
+    }
+    res.json({success:true,id});
+  }catch(error){console.error('Game-day image clear failed:',error.message);res.status(500).json({error:'game_day_image_clear_failed'});}
+});
+
 app.delete('/api/admin/game-days/:id', requireAuth, requireAdmin, async (req,res)=>{
   const id=Number(req.params.id);
   if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_game_day_id'});
