@@ -1348,19 +1348,27 @@ function fmtDate(date){return new Date(date+'T12:00:00').toLocaleDateString('ru-
 function renderDays(){let box=$('#daysList');if(!days.length){box.innerHTML='<div class="day-card"><b>Пока нет игровых дней.</b><p class="muted">Создай первый день в админке.</p></div>';return}box.innerHTML=days.map(d=>{let ts=teams.filter(t=>t.game_day_id===d.id),gs=games.filter(g=>g.game_day_id===d.id),ps=dayPlayers.filter(p=>p.game_day_id===d.id);return `<article class="day-card" onclick="openDay(${d.id})"><div class="day-head day-head-main"><div class="day-info"><div><div class="eyebrow">${esc(dayName(d.game_date))}</div><div class="date">${esc(fmtDate(d.game_date))} · ${esc(d.place||'')}</div></div><div class="muted day-meta">${esc(d.game_time||'')} · ${ts.length} команд · ${ps.length} участников</div></div>${d.image_url?`<div class="day-thumb-wrap" onclick="event.stopPropagation();openImageLightbox('${esc(d.image_url)}')" title="Открыть составы"><img class="day-thumb" src="${esc(d.image_url)}" alt="Составы команд"><span class="day-thumb-hint">Составы</span></div>`:''}</div><div class="teams">${ts.map(t=>{let w=0,l=0;gs.forEach(g=>{if(g.team_a_id===t.id){w+=g.score_a>g.score_b?1:0;l+=g.score_a<g.score_b?1:0}if(g.team_b_id===t.id){w+=g.score_b>g.score_a?1:0;l+=g.score_b<g.score_a?1:0}});return `<div class="team-pill" style="--team:${esc(t.color)}"><b><span class="team-dot" style="--team:${esc(t.color)}"></span>${esc(t.name)}</b><span class="muted">${w} побед · ${l} поражений</span></div>`}).join('')}</div></article>`}).join('')}
 async function uploadGameDayImage(dayId,file,oldPath=null){
   if(!file)return null;
-  if(!file.type.startsWith('image/')){alert('Нужно выбрать изображение (JPG, PNG, WEBP и т.п.).');return null;}
-  if(file.size>10*1024*1024){alert('Картинка слишком большая. Максимальный размер — 10 МБ.');return null;}
-  const ext=(file.name.split('.').pop()||'jpg').toLowerCase().replace(/[^a-z0-9]/g,'')||'jpg';
-  const path=`game-days/${dayId}-${Date.now()}-${Math.random().toString(36).slice(2,8)}.${ext}`;
-  const up=await sb.storage.from('game-day-images').upload(path,file,{contentType:file.type,upsert:false});
-  if(up.error){showError(up.error);return null;}
-  const pub=sb.storage.from('game-day-images').getPublicUrl(path);
-  if(oldPath){await sb.storage.from('game-day-images').remove([oldPath]);}
-  return {path,url:pub.data.publicUrl};
+  if(!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type)){alert('Поддерживаются JPG, PNG, WebP и GIF.');return null;}
+  if(file.size>8*1024*1024){alert('Картинка слишком большая. Максимальный размер — 8 МБ.');return null;}
+  const ext=({ 'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif' })[file.type];
+  const filename=`game-day-${dayId}-${Date.now()}-${Math.random().toString(36).slice(2,8)}.${ext}`;
+  try{
+    const response=await fetch('/api/admin/storage/game-day-images/'+encodeURIComponent(filename),{
+      method:'POST',credentials:'same-origin',headers:{'Content-Type':file.type},body:file
+    });
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||'Не удалось загрузить изображение.');
+    if(oldPath)await removeGameDayImage(oldPath);
+    return {path:result.path,url:result.fullPath};
+  }catch(error){showError(error);return null;}
 }
 
 async function removeGameDayImage(path){
-  if(path) await sb.storage.from('game-day-images').remove([path]);
+  if(!path)return;
+  const filename=String(path).split('/').pop();
+  if(!filename)return;
+  const response=await fetch('/api/admin/storage/game-day-images/'+encodeURIComponent(filename),{method:'DELETE',credentials:'same-origin'});
+  if(!response.ok&&response.status!==404){const result=await response.json().catch(()=>({}));throw new Error(result.error||'Не удалось удалить изображение.');}
 }
 
 function closeModal(){$('#modal').classList.add('hidden')}$('#modal').onclick=e=>{e.stopPropagation()};
