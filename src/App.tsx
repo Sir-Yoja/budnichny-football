@@ -1100,7 +1100,7 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
     finally{setCreatingGame(false);}
   };
   const save=async()=>{
-    if(!engine?.sb||!game)return;
+    if(!game)return;
     if(!teamA||!teamB||String(teamA.id)===String(teamB.id)){setError('В выбранной игре должны быть две разные действующие команды.');return;}
     if(!isNonNegativeInteger(scoreA)||!isNonNegativeInteger(scoreB)){setError('Счёт должен быть целым неотрицательным числом.');return;}
     const currentRoster=[...rosterA,...rosterB];
@@ -1110,56 +1110,27 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
         if(!isNonNegativeInteger(d[key]??0)){setError(`Проверь статистику игрока ${item.player?.name||item.player_id}: все значения должны быть целыми числами не меньше нуля.`);return;}
       }
     }
-    const rows=currentRoster.map(item=>{const d=draft[String(item.player_id)]||{};return {game_id:game.id,game_day_id:Number(dayId),player_id:item.player_id,team_id:Number(item.team_id),goals:Number(d.goals)||0,assists:Number(d.assists)||0,conceded:Number(d.conceded)||0,own_goals:Number(d.own_goals)||0,saves:Number(d.saves)||0,goalkeeper:!!d.goalkeeper};});
-    const actualGoals=Number(scoreA)+Number(scoreB);const enteredGoals=rows.reduce((s,r)=>s+r.goals+r.own_goals,0);
+    const rows=currentRoster.map(item=>{const d=draft[String(item.player_id)]||{};return {
+      player_id:Number(item.player_id),team_id:Number(item.team_id),
+      goals:Number(d.goals)||0,assists:Number(d.assists)||0,conceded:Number(d.conceded)||0,
+      own_goals:Number(d.own_goals)||0,saves:Number(d.saves)||0,goalkeeper:!!d.goalkeeper
+    };});
+    const actualGoals=Number(scoreA)+Number(scoreB);
+    const enteredGoals=rows.reduce((s,r)=>s+r.goals+r.own_goals,0);
     if(actualGoals!==enteredGoals&&!window.confirm(`Проверка счёта: по табло ${actualGoals} голов, а в статистике игроков ${enteredGoals} (включая автоголы). Продолжить сохранение?`))return;
     setSaving(true);setError('');
-    let matchAndScoreSaved=false;
     try{
-      const [dayRes,matchRes]=await Promise.all([
-        engine.sb.from('game_day_players').select('*').eq('game_day_id',Number(dayId)),
-        engine.sb.from('game_player_stats').select('*').eq('game_day_id',Number(dayId))
-      ]);
-      if(dayRes.error)throw dayRes.error;if(matchRes.error)throw matchRes.error;
-      const dayRowsBefore=dayRes.data||[],matchRowsBefore=matchRes.data||[];
-      const oldDailyValues=engine.hasNonZeroDayStats?engine.hasNonZeroDayStats(dayRowsBefore):dayStatsHaveValues(dayRowsBefore);
-      const oldStatsMatch=engine.dayTotalsMatchMatchStats?engine.dayTotalsMatchMatchStats(dayRowsBefore,matchRowsBefore):false;
-      const prospective=matchRowsBefore.filter((x:any)=>String(x.game_id)!==String(game.id)).concat(rows);
-      const completeAfter=engine.isDayMatchStatsComplete?await engine.isDayMatchStatsComplete(Number(dayId),prospective):false;
-      let syncDaily=completeAfter&&(!oldDailyValues||oldStatsMatch);
-      if(oldDailyValues&&!oldStatsMatch&&completeAfter){
-        const message='Все матчи этого игрового дня имеют поматчевые записи, но их сумма отличается от текущих дневных итогов. Если продолжить, дневная статистика игроков будет заменена суммой записей по всем матчам. Проверь, что статистика каждого матча заполнена полностью. Продолжить?';
-        if(!window.confirm(message)){setSaving(false);return;}
-        syncDaily=true;
-      }else if(oldDailyValues&&!oldStatsMatch&&!completeAfter){syncDaily=false;}
-      const previousGameStats=matchRowsBefore.filter((x:any)=>String(x.game_id)===String(game.id));
-      const ur=await engine.sb.from('game_player_stats').upsert(rows,{onConflict:'game_id,player_id'});
-      if(ur.error)throw ur.error;
-      const sr=await engine.sb.from('games').update({score_a:Number(scoreA),score_b:Number(scoreB)}).eq('id',game.id);
-      if(sr.error){
-        try{
-          const previousIds=new Set(previousGameStats.map((x:any)=>String(x.player_id)));
-          const newPlayerIds=rows.filter((x:any)=>!previousIds.has(String(x.player_id))).map((x:any)=>x.player_id);
-          if(newPlayerIds.length){const rollbackDelete=await engine.sb.from('game_player_stats').delete().eq('game_id',game.id).in('player_id',newPlayerIds);if(rollbackDelete.error)throw rollbackDelete.error;}
-          if(previousGameStats.length){const rollbackRows=await engine.sb.from('game_player_stats').upsert(previousGameStats,{onConflict:'game_id,player_id'});if(rollbackRows.error)throw rollbackRows.error;}
-        }catch(rollbackError:any){throw new Error(`Не удалось обновить счёт (${sr.error.message}) и восстановить прежние записи статистики (${rollbackError?.message||'ошибка отката'}).`);}
-        throw sr.error;
-      }
-      matchAndScoreSaved=true;
-      let status='Сохранено. Можно выбрать следующую игру.';
-      if(syncDaily){
-        const sync=await engine.syncDayAggregateFromMatchStats?.(Number(dayId),{force:true});
-        if(sync&&sync.synced===false){status='Матч и счёт сохранены, но дневные итоги не синхронизированы: '+(sync.reason==='player_team_conflict'?'у игрока указаны разные команды в разных матчах.':'найдено расхождение статистики. Проверь данные вручную.');}
-        else status='Сохранено и синхронизировано с итогами игрового дня.';
-      }else{
-        status='Матч сохранён. Старые дневные итоги оставлены без изменений, чтобы не потерять статистику: не все матчи этого дня ещё заполнены. После заполнения всех матчей сайт предложит синхронизацию.';
-      }
-      await onSaved();setSaving(false);setError(status);
+      await apiRequest('/api/admin/games/'+game.id+'/statistics',{
+        method:'PUT',body:JSON.stringify({score_a:Number(scoreA),score_b:Number(scoreB),rows})
+      });
+      const sync=await apiPost('/api/admin/game-days/'+dayId+'/sync-stats',{});
+      await onSaved();
+      setError(sync.synced
+        ?'Матч сохранён. Итоги игрового дня синхронизированы.'
+        :'Матч сохранён. Дневные итоги пока не менялись: '+(sync.reason==='incomplete_match_stats'?'не заполнена статистика всех матчей.':'нужно проверить составы команд.'));
     }catch(e:any){
-      setSaving(false);
-      if(matchAndScoreSaved){try{await onSaved();}catch{}setError(`Матч и счёт сохранены, но не удалось обновить дневные итоги: ${e?.message||'ошибка синхронизации'}. Проверь синхронизацию перед повторным редактированием.`);}
-      else setError(`Не удалось сохранить матч: ${e?.message||'ошибка базы данных'}. Проверь данные и повтори попытку.`);
-    }
+      setError(`Не удалось сохранить матч: ${e?.message||'ошибка API'}.`);
+    }finally{setSaving(false);}
   };
   const roster=(arr:any[],team:any)=><div className="quick-roster"><div className="quick-team-title"><span className="team-dot" style={{'--team':team?.color||'#cfb842'} as any}></span><b>{adminTeamName(team)}</b><small>{arr.length} игроков</small></div>{arr.length?arr.map(item=>{const p=item.player,d=draft[String(p.id)]||{};return <div className="quick-player" key={p.id}><div className="quick-player-name"><b>{p.name}</b><small>{p.position||'Игрок'}</small></div><label>{icon('goal',20)}<span>Г</span><input type="number" min="0" step="1" value={d.goals??0} onChange={e=>setStat(p.id,'goals',e.target.value)}/></label><label>{icon('pass',20)}<span>П</span><input type="number" min="0" step="1" value={d.assists??0} onChange={e=>setStat(p.id,'assists',e.target.value)}/></label><label>{icon('own',20)}<span>АГ</span><input type="number" min="0" step="1" value={d.own_goals??0} onChange={e=>setStat(p.id,'own_goals',e.target.value)}/></label><label>{icon('saves',20)}<span>С</span><input type="number" min="0" step="1" value={d.saves??0} onChange={e=>setStat(p.id,'saves',e.target.value)}/></label><label>{icon('conceded',20)}<span>Пр</span><input type="number" min="0" step="1" value={d.conceded??0} onChange={e=>setStat(p.id,'conceded',e.target.value)}/></label><button type="button" className={d.goalkeeper?'quick-gk active':'quick-gk'} onClick={()=>setStat(p.id,'goalkeeper',!d.goalkeeper)}>{icon('saves',20)}<span>В воротах</span></button><strong className="quick-rating">{rating(d,item.team_id,p.id)}</strong></div>;}):<div className="quick-empty">В этой команде пока нет назначенных игроков.</div>}</div>;
   return <div className="modal-backdrop quick-backdrop"><div className="modal-card quick-card"><button className="modal-x" onClick={onClose}><X/></button><div className="eyebrow">АДМИН · БЫСТРАЯ СТАТИСТИКА</div><h2>Заполнение во время паузы</h2><p className="muted">Выбери игровой день, создай игру из двух команд или открой существующую. Статистика сохраняется отдельно для каждой игры, затем суммируется в рейтинг дня и общий рейтинг.</p><div className="quick-selects"><label>Игровой день<select value={dayId} onChange={e=>{setDayId(e.target.value);setGameId('');}}><option value="">Выбрать игровой день</option>{days.map(d=><option key={d.id} value={d.id}>{fmtDate(d.game_date)} · {d.place||'Без места'}</option>)}</select></label>{day&&<label>Игра<select value={gameId} onChange={e=>setGameId(e.target.value)}><option value="">Выбрать игру</option>{dayGames.map(g=>{const a=dayTeams.find(t=>String(t.id)===String(g.team_a_id));const b=dayTeams.find(t=>String(t.id)===String(g.team_b_id));return <option key={g.id} value={g.id}>№{g.game_order||dayGames.findIndex(x=>String(x.id)===String(g.id))+1}: {adminTeamName(a)} — {adminTeamName(b)}</option>})}</select></label>}</div>{day&&<div className="quick-create-game"><h3>Создать игру</h3><div className="quick-selects"><label>Команда 1<select value={newTeamA} onChange={e=>setNewTeamA(e.target.value)}><option value="">Выбрать команду</option>{dayTeams.map(t=><option key={t.id} value={t.id}>{adminTeamName(t)}</option>)}</select></label><label>Команда 2<select value={newTeamB} onChange={e=>setNewTeamB(e.target.value)}><option value="">Выбрать команду</option>{dayTeams.map(t=><option key={t.id} value={t.id}>{adminTeamName(t)}</option>)}</select></label></div><button type="button" className="primary-btn" onClick={createGame} disabled={creatingGame||dayTeams.length<2}>{creatingGame?'Создаём…':'+ Создать игру'}</button>{dayTeams.length<2&&<small>Для создания игры нужно минимум две команды в выбранном игровом дне.</small>}</div>}{day&&<div className="quick-day-rating"><h3>Общий рейтинг игрового дня</h3><p>Рейтинг учитывает статистику всего дня; ниже — не рейтинг отдельного матча.</p><div className="quick-day-rating-list">{dayPlayers.filter(x=>String(x.game_day_id)===String(dayId)).map(x=>{const player=players.find(p=>String(p.id)===String(x.player_id));const team=dayTeams.find(t=>String(t.id)===String(x.team_id));const value=engine?.dayRatingForEntry?Number(engine.dayRatingForEntry(x,dayGames)):5;return player?<div key={x.player_id}><span>{player.name}<small>{adminTeamName(team)}</small></span><b>{Number.isFinite(value)?value.toFixed(1):'5.0'}</b></div>:null;})}</div></div>}{game&&<><div className="quick-score"><div><b>{adminTeamName(teamA)}</b><input type="number" min="0" step="1" value={scoreA} onChange={e=>setScoreA(e.target.value)}/></div><span>:</span><div><input type="number" min="0" step="1" value={scoreB} onChange={e=>setScoreB(e.target.value)}/><b>{adminTeamName(teamB)}</b></div></div><div className="quick-rosters">{roster(rosterA,teamA)}{roster(rosterB,teamB)}</div><div className="quick-footer"><span>{error||(statsLoading?'Загружаем статистику выбранного матча…':'Статистика сохраняется отдельно для каждой игры. После сохранения можно выбрать следующую игру.')}</span><button className="primary-btn" onClick={save} disabled={saving||statsLoading}>{saving?'Сохраняем…':'💾 Сохранить'}</button></div></>}</div></div>;
