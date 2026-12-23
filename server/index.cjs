@@ -166,14 +166,14 @@ app.post('/api/admin/storage/game-day-images/:filename', requireAuth, requireAdm
     const filename=String(req.params.filename||'');
     const ext=path.extname(filename).toLowerCase();
     const mimeExt={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.gif':'image/gif'};
-    const safeName=/^game-day-\\d+-\\d+-[a-z0-9]+\\.(jpg|jpeg|png|webp|gif)$/i.test(filename);
+    const safeName=/^game-day-\d+-\d+-[a-z0-9]+\.(jpg|jpeg|png|webp|gif)$/i.test(filename);
     if(!safeName||!mimeExt[ext]||req.headers['content-type']!==mimeExt[ext]||!Buffer.isBuffer(req.body)||!req.body.length)
       return res.status(400).json({error:'invalid_image_upload'});
     try{
       const metadata=await sharp(req.body,{animated:false}).metadata();
       const expectedFormat={'.jpg':'jpeg','.jpeg':'jpeg','.png':'png','.webp':'webp','.gif':'gif'}[ext];
       if(metadata.format!==expectedFormat) return res.status(400).json({error:'image_format_mismatch'});
-      const outputName=['.jpg','.jpeg','.png'].includes(ext)?filename.replace(/\\.(jpg|jpeg|png)$/i,'.webp'):filename;
+      const outputName=['.jpg','.jpeg','.png'].includes(ext)?filename.replace(/\.(jpg|jpeg|png)$/i,'.webp'):filename;
       const output=expectedFormat==='jpeg'||expectedFormat==='png'
         ? await sharp(req.body).rotate().webp({quality:82,effort:4}).toBuffer()
         : req.body;
@@ -959,7 +959,7 @@ app.delete('/api/admin/game-day-players/:id', requireAuth, requireAdmin, async (
 
 app.post('/api/admin/matches', requireAuth, requireAdmin, async (req,res)=>{
   const {match_date,match_time,place,team_a_name,team_b_name,score_a=0,score_b=0,notes}=req.body||{};
-  if(typeof match_date!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(match_date)||
+  if(typeof match_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(match_date)||
     typeof team_a_name!=='string'||!team_a_name.trim()||typeof team_b_name!=='string'||!team_b_name.trim()||
     !Number.isSafeInteger(Number(score_a))||Number(score_a)<0||!Number.isSafeInteger(Number(score_b))||Number(score_b)<0||
     [match_time,place,notes].some(x=>x!=null&&typeof x!=='string'))return res.status(400).json({error:'invalid_match'});
@@ -976,7 +976,7 @@ app.post('/api/admin/matches', requireAuth, requireAdmin, async (req,res)=>{
 app.patch('/api/admin/matches/:id', requireAuth, requireAdmin, async (req,res)=>{
   const id=Number(req.params.id),p=req.body||{};
   if(!Number.isSafeInteger(id)||id<1||
-    (p.match_date!==undefined&&(typeof p.match_date!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(p.match_date)))||
+    (p.match_date!==undefined&&(typeof p.match_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(p.match_date)))||
     ['match_time','place','team_a_name','team_b_name','notes'].some(k=>p[k]!==undefined&&p[k]!==null&&typeof p[k]!=='string')||
     ['score_a','score_b'].some(k=>p[k]!==undefined&&(!Number.isSafeInteger(Number(p[k]))||Number(p[k])<0)))return res.status(400).json({error:'invalid_match_update'});
   try{
