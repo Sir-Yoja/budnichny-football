@@ -74,13 +74,26 @@ function registerAdminAuth(app, db) {
       const from = process.env.RUSENDER_FROM_EMAIL || 'no-reply@tvoi-bf.ru';
       const to = process.env.ADMIN_EMAIL || user.email;
       let sent = false;
-      if (provider === 'rusender' && tokenKey && /^\d+$/.test(keyId)) {
-        const response = await fetch('https://api.rusender.ru/api/v1/external-mails/send/' + keyId, {
-          method: 'POST', headers: {Authorization:'Bearer '+tokenKey,'Content-Type':'application/json',Accept:'application/json'},
-          signal: AbortSignal.timeout(15000),
-          body: JSON.stringify({idempotencyKey:'bf-admin-login-'+sessionId,mail:{to:{email:to},from:{email:from,name:process.env.RUSENDER_FROM_NAME||'Budnichny Football'},subject:'Код входа в админку — Будничный футбол',text:'Код входа: '+code+'. Действует 5 минут.'}})
-        });
-        sent = response.ok;
+      if (provider === 'rusender' && tokenKey) {
+        const mail = {to:{email:to},from:{email:from,name:process.env.RUSENDER_FROM_NAME||'Budnichny Football'},subject:'Код входа в админку — Будничный футбол',text:'Код входа: '+code+'. Действует 5 минут.'};
+        const isNewToken = tokenKey.startsWith('rs_ck_v1_');
+        const endpoint = isNewToken
+          ? (/^\d+$/.test(keyId) ? 'https://api.rusender.ru/api/v1/external-mails/send/' + keyId : null)
+          : 'https://api.rusender.ru/api/v1/external-mails/send';
+        if (endpoint) {
+          const headers = {'Content-Type':'application/json',Accept:'application/json'};
+          if (isNewToken) headers.Authorization = 'Bearer ' + tokenKey;
+          else headers['X-Api-Key'] = tokenKey;
+          const response = await fetch(endpoint, {
+            method:'POST', headers, signal:AbortSignal.timeout(15000),
+            body:JSON.stringify({idempotencyKey:'bf-admin-login-'+sessionId,mail})
+          });
+          const responseText = await response.text();
+          sent = response.ok;
+          if (!sent) console.error('RuSender rejected admin code email:', response.status, responseText.slice(0,1000));
+        } else {
+          console.error('RuSender configuration invalid: new API token requires numeric RUSENDER_KEY_ID');
+        }
       }
       if (!sent) {
         await db.query('UPDATE public.admin_sessions SET revoked_at=now() WHERE id=$1', [sessionId]);
