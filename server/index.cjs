@@ -295,7 +295,7 @@ app.post('/api/auth/admin-email-code', requireAuth, async (req, res) => {
     const rusenderFromEmail = String(process.env.RUSENDER_FROM_EMAIL || 'no-reply@tvoi-bf.ru').trim();
     const pepper = process.env.ADMIN_CODE_PEPPER;
     const deliveryConfigured = emailProvider === 'rusender'
-      ? Boolean(rusenderToken && /^\\d+$/.test(rusenderKeyId) && Number(rusenderKeyId) > 0 && rusenderFromEmail)
+      ? Boolean(rusenderToken && /^\d+$/.test(rusenderKeyId) && Number(rusenderKeyId) > 0 && rusenderFromEmail)
       : emailProvider === 'resend' && Boolean(resendKey);
     if (!deliveryConfigured || !pepper || pepper.length < 32) {
       return res.status(503).json({ error: 'admin_email_not_configured',
