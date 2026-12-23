@@ -120,6 +120,7 @@ jobs:
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_username_login.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_player_debuff_fields.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_player_permissions.sql
+            node server/migrate-supabase-images.cjs
             touch server/.env
             chmod 600 server/.env
             if ! grep -qE "^ADMIN_CODE_PEPPER=.{32,}" server/.env; then
