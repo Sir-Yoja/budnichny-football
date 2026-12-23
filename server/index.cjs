@@ -1262,9 +1262,10 @@ app.delete('/api/admin/games/:id', requireAuth, requireAdmin, async (req,res)=>{
   const client=await db.connect();
   try{
     await client.query('BEGIN');
-    const result=await client.query('DELETE FROM public.games WHERE id=$1 RETURNING id',[id]);
-    if(!result.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'game_not_found'});}
+    const exists=await client.query('SELECT id FROM public.games WHERE id=$1 FOR UPDATE',[id]);
+    if(!exists.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'game_not_found'});}
     await client.query('DELETE FROM public.game_player_stats WHERE game_id=$1',[id]);
+    await client.query('DELETE FROM public.games WHERE id=$1',[id]);
     await client.query('COMMIT');
     res.json({success:true,id});
   }catch(error){
