@@ -85,3 +85,32 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  deploy-beget:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy application to Beget VPS
+        env:
+          BEGET_SSH_KEY: ${{ secrets.BEGET_SSH_KEY }}
+          BEGET_KNOWN_HOSTS: ${{ secrets.BEGET_KNOWN_HOSTS }}
+        run: |
+          test -n "$BEGET_SSH_KEY" || (echo "Missing BEGET_SSH_KEY secret" && exit 1)
+          test -n "$BEGET_KNOWN_HOSTS" || (echo "Missing BEGET_KNOWN_HOSTS secret" && exit 1)
+          install -m 700 -d ~/.ssh
+          printf '%s\\n' "$BEGET_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\\n' "$BEGET_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes root@159.194.225.204 '
+            set -e
+            cd /var/www/budnichny-football
+            git fetch origin main
+            git pull --ff-only origin main
+            npm ci --no-audit --no-fund
+            npm run build
+            systemctl restart budnichny-football-api
+            systemctl reload nginx
+            curl -fsS -H "Host: tvoi-bf.ru" http://127.0.0.1/api/health
+          '
