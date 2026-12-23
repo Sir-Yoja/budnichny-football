@@ -720,7 +720,7 @@ export default function App(){
 
     {loginOpen && <LoginModal onClose={()=>setLoginOpen(false)} onLogin={login} onVerify={verifyAdminCode}/>} 
     {newPlayerOpen && <PlayerModal onClose={()=>setNewPlayerOpen(false)} onSave={addPlayer}/>}
-    {newDayOpen && <CreateGameDayModal engine={getEngine()} onClose={()=>setNewDayOpen(false)} onSaved={async(createdDay)=>{setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);setTab('home');await refresh();setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);}}/>}
+    {newDayOpen && <CreateGameDayModal onClose={()=>setNewDayOpen(false)} onSaved={async(createdDay)=>{setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);setTab('home');await refresh();setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);}}/>}
     {editingPlayer && <PlayerModal player={editingPlayer} onClose={()=>setEditingPlayer(null)} onSave={updatePlayer}/>}
     {playerProfile && <PlayerProfileModal player={playerProfile} days={days} teams={teams} dayPlayers={dayPlayers} games={games} icons={icons} engine={getEngine()} isAdmin={showAdminView} isProtectedAdmin={isProtectedAdminPlayer(playerProfile,playerAccountBadges)} onToggleDebuff={togglePlayerDebuff} onToggleCancelledDay={togglePlayerCancelledDay} onClose={()=>setPlayerProfile(null)}/>}
     {dayModal!==null && <div className="legacy-modal-shell"><button className="shell-close" onClick={closeLegacyModal} aria-label="Закрыть окно"><X/></button></div>}
@@ -1139,7 +1139,7 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
 }
 
 
-function CreateGameDayModal({engine,onClose,onSaved}:{engine:any;onClose:()=>void;onSaved:(day:any)=>Promise<void>}){
+function CreateGameDayModal({onClose,onSaved}:{onClose:()=>void;onSaved:(day:any)=>Promise<void>}){
   const localToday=()=>{const d=new Date();const y=d.getFullYear();const m=String(d.getMonth()+1).padStart(2,'0');const day=String(d.getDate()).padStart(2,'0');return `${y}-${m}-${day}`;};
   const [date,setDate]=useState(localToday);
   const [time,setTime]=useState('20:00');
