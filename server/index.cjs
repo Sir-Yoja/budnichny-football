@@ -26,10 +26,17 @@ app.disable('x-powered-by');
 
 // Разрешаем браузерные запросы только с явно заданных адресов.
 // Для запросов с того же домена CORS не требуется.
-const allowedOrigins = (process.env.APP_ORIGINS || '')
+const configuredOrigins = (process.env.APP_ORIGINS || '')
   .split(',')
   .map(value => value.trim())
   .filter(Boolean);
+const productionOrigins = new Set([
+  'https://tvoi-bf.ru',
+  'http://tvoi-bf.ru',
+  'https://www.tvoi-bf.ru',
+  'http://www.tvoi-bf.ru'
+]);
+const allowedOrigins = new Set([...configuredOrigins, ...productionOrigins]);
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -40,8 +47,9 @@ app.use((req, res, next) => {
 
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(new Error('Origin not allowed by CORS'));
+    if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+    console.warn('Blocked CORS origin:', origin);
+    return callback(null, false);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -130,7 +138,7 @@ async function requireAdmin(req, res, next) {
     const verified = await db.query(`
       SELECT 1 FROM public.admin_login_codes
       WHERE admin_user_id=$1 AND session_id=$2
-        AND verified_at IS NOT NULL AND verified_at>NOW()-INTERVAL '15 minutes'
+        AND verified_at IS NOT NULL AND verified_at>NOW()-INTERVAL '14 days'
       ORDER BY verified_at DESC LIMIT 1
     `, [req.auth.user_id, sessionId]);
     if (!verified.rows.length) return res.status(403).json({ error: 'admin_verification_required' });
