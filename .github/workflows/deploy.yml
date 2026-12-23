@@ -62,6 +62,37 @@ jobs:
           console.log(`Extracted ${extracted.size} embedded image(s) from legacy.html`);
           NODE
 
+      - name: Validate local image assets
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund sharp@0.34.5
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const sharp = require('sharp');
+          const roots = ['public', 'src'];
+          const extensions = new Set(['.png','.jpg','.jpeg','.webp','.gif','.avif','.tif','.tiff','.bmp','.svg']);
+          const files = [];
+          function walk(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) walk(full);
+              else if (extensions.has(path.extname(entry.name).toLowerCase())) files.push(full);
+            }
+          }
+          (async () => {
+            for (const root of roots) walk(root);
+            let animatedGifs = 0;
+            for (const file of files) {
+              const meta = await sharp(file, { animated: true }).metadata();
+              if (!meta.width || !meta.height) throw new Error('Invalid image dimensions: ' + file);
+              if (path.extname(file).toLowerCase() === '.gif' && (meta.pages || 1) > 1) animatedGifs++;
+              console.log('IMAGE_OK ' + file + ' ' + meta.width + 'x' + meta.height + ' ' + meta.format + ((meta.pages || 1) > 1 ? ' pages=' + meta.pages : ''));
+            }
+            console.log('LOCAL_IMAGE_CHECK_SUMMARY ' + JSON.stringify({ checked: files.length, animated_gifs: animatedGifs }));
+          })().catch(error => { console.error(error); process.exit(1); });
+          NODE
+
       - name: Validate server JavaScript
         run: |
           node --check server/index.cjs
