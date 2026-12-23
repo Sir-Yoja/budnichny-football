@@ -6,6 +6,7 @@ const cors = require('cors');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const sharp = require('sharp');
 
 const app = express();
 
@@ -158,20 +159,31 @@ const uploadRoot = process.env.UPLOAD_DIR || path.join(__dirname, '..', 'uploads
 const allowedImageTypes = new Set(['image/jpeg','image/png','image/webp','image/gif']);
 app.use('/uploads', express.static(uploadRoot, {fallthrough:false, maxAge:'7d', immutable:true}));
 
+// JPEG/PNG преобразуем в WebP на сервере. GIF сохраняем без перекодирования,
+// чтобы не потерять анимацию; уже загруженный WebP также принимаем.
 app.post('/api/admin/storage/game-day-images/:filename', requireAuth, requireAdmin,
   express.raw({type:[...allowedImageTypes],limit:'8mb'}), async (req,res)=>{
-    const filename=path.basename(String(req.params.filename||''));
+    const filename=String(req.params.filename||'');
     const ext=path.extname(filename).toLowerCase();
     const mimeExt={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.gif':'image/gif'};
-    if(!filename||filename==='.'||filename==='..'||!mimeExt[ext]||req.headers['content-type']!==mimeExt[ext]||!Buffer.isBuffer(req.body)||!req.body.length)
+    const safeName=/^game-day-\\d+-\\d+-[a-z0-9]+\\.(jpg|jpeg|png|webp|gif)$/i.test(filename);
+    if(!safeName||!mimeExt[ext]||req.headers['content-type']!==mimeExt[ext]||!Buffer.isBuffer(req.body)||!req.body.length)
       return res.status(400).json({error:'invalid_image_upload'});
     try{
+      const metadata=await sharp(req.body,{animated:false}).metadata();
+      const expectedFormat={'.jpg':'jpeg','.jpeg':'jpeg','.png':'png','.webp':'webp','.gif':'gif'}[ext];
+      if(metadata.format!==expectedFormat) return res.status(400).json({error:'image_format_mismatch'});
+      const outputName=['.jpg','.jpeg','.png'].includes(ext)?filename.replace(/\\.(jpg|jpeg|png)$/i,'.webp'):filename;
+      const output=expectedFormat==='jpeg'||expectedFormat==='png'
+        ? await sharp(req.body).rotate().webp({quality:82,effort:4}).toBuffer()
+        : req.body;
       await fs.promises.mkdir(uploadRoot,{recursive:true});
-      const destination=path.join(uploadRoot,filename);
-      await fs.promises.writeFile(destination,req.body,{flag:'wx'});
-      res.status(201).json({path:filename,fullPath:'/uploads/'+encodeURIComponent(filename)});
+      const destination=path.join(uploadRoot,outputName);
+      await fs.promises.writeFile(destination,output,{flag:'wx'});
+      res.status(201).json({path:outputName,fullPath:'/uploads/'+encodeURIComponent(outputName),format:expectedFormat==='jpeg'||expectedFormat==='png'?'webp':expectedFormat,bytes:output.length});
     }catch(e){
       if(e.code==='EEXIST')return res.status(409).json({error:'image_already_exists'});
+      if(e.message&&/unsupported|input buffer|format/i.test(e.message))return res.status(400).json({error:'invalid_image_data'});
       console.error('Image upload failed:',e.message);res.status(500).json({error:'image_upload_failed'});
     }
   });
