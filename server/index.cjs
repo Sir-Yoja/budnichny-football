@@ -682,6 +682,109 @@ app.post('/api/admin/games', requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
+app.patch('/api/admin/teams/:id', requireAuth, requireAdmin, async (req, res) => {
+  const id=Number(req.params.id);
+  const {name,color,sort_order}=req.body||{};
+  if(!Number.isSafeInteger(id)||id<1||
+    (name!==undefined&&(typeof name!=='string'||!name.trim()||name.trim().length>80))||
+    (color!==undefined&&color!==null&&typeof color!=='string')||
+    (sort_order!==undefined&&!Number.isFinite(Number(sort_order)))) return res.status(400).json({error:'invalid_team_update'});
+  try {
+    const r=await db.query(`UPDATE public.teams SET name=COALESCE($2,name),
+      color=CASE WHEN $3::boolean THEN $4 ELSE color END,
+      sort_order=COALESCE($5,sort_order)
+      WHERE id=$1 RETURNING id,game_day_id,name,color,sort_order,created_at`,
+      [id,name?.trim()??null,color!==undefined,color??null,sort_order===undefined?null:Number(sort_order)]);
+    if(!r.rows.length)return res.status(404).json({error:'team_not_found'});
+    res.json(r.rows[0]);
+  } catch(e){console.error('Team update failed:',e.message);res.status(500).json({error:'team_update_failed'});}
+});
+
+app.delete('/api/admin/teams/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_team_id'});
+  try{
+    const r=await db.query('DELETE FROM public.teams WHERE id=$1 RETURNING id',[id]);
+    if(!r.rows.length)return res.status(404).json({error:'team_not_found'});
+    res.json({success:true,id:r.rows[0].id});
+  }catch(e){console.error('Team deletion failed:',e.message);res.status(409).json({error:'team_delete_conflict'});}
+});
+
+app.patch('/api/admin/games/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  const {team_a_id,team_b_id,score_a,score_b,game_order}=req.body||{};
+  const values=[team_a_id,team_b_id,score_a,score_b,game_order];
+  if(!Number.isSafeInteger(id)||id<1||values.some(v=>v!==undefined&&(!Number.isSafeInteger(Number(v))||Number(v)<0))||
+    (team_a_id!==undefined&&Number(team_a_id)<1)||(team_b_id!==undefined&&Number(team_b_id)<1)||
+    (team_a_id!==undefined&&team_b_id!==undefined&&Number(team_a_id)===Number(team_b_id)))
+    return res.status(400).json({error:'invalid_game_update'});
+  try{
+    const r=await db.query(`UPDATE public.games SET
+      team_a_id=COALESCE($2,team_a_id),team_b_id=COALESCE($3,team_b_id),
+      score_a=COALESCE($4,score_a),score_b=COALESCE($5,score_b),
+      game_order=COALESCE($6,game_order)
+      WHERE id=$1 RETURNING id,game_day_id,team_a_id,team_b_id,score_a,score_b,game_order,created_at`,
+      [id,team_a_id===undefined?null:Number(team_a_id),team_b_id===undefined?null:Number(team_b_id),
+       score_a===undefined?null:Number(score_a),score_b===undefined?null:Number(score_b),
+       game_order===undefined?null:Number(game_order)]);
+    if(!r.rows.length)return res.status(404).json({error:'game_not_found'});
+    res.json(r.rows[0]);
+  }catch(e){console.error('Game update failed:',e.message);res.status(500).json({error:'game_update_failed'});}
+});
+
+app.delete('/api/admin/games/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_game_id'});
+  try{
+    const r=await db.query('DELETE FROM public.games WHERE id=$1 RETURNING id',[id]);
+    if(!r.rows.length)return res.status(404).json({error:'game_not_found'});
+    res.json({success:true,id:r.rows[0].id});
+  }catch(e){console.error('Game deletion failed:',e.message);res.status(409).json({error:'game_delete_conflict'});}
+});
+
+app.post('/api/admin/game-day-players', requireAuth, requireAdmin, async (req,res)=>{
+  const {game_day_id,player_id,team_id,goals=0,conceded=0,assists=0,own_goals=0,saves=0,goalkeeper=false}=req.body||{};
+  const ids=[game_day_id,player_id,team_id].map(Number);
+  const stats=[goals,conceded,assists,own_goals,saves].map(Number);
+  if(ids.some(x=>!Number.isSafeInteger(x)||x<1)||stats.some(x=>!Number.isSafeInteger(x)||x<0)||
+    typeof goalkeeper!=='boolean')return res.status(400).json({error:'invalid_roster_player'});
+  try{
+    const r=await db.query(`INSERT INTO public.game_day_players
+      (game_day_id,player_id,team_id,goals,conceded,assists,own_goals,saves,goalkeeper)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      RETURNING id,game_day_id,player_id,team_id,goals,conceded,assists,own_goals,saves,goalkeeper,created_at`,
+      [...ids,...stats,goalkeeper]);
+    res.status(201).json(r.rows[0]);
+  }catch(e){console.error('Roster player creation failed:',e.message);res.status(409).json({error:'roster_player_creation_failed'});}
+});
+
+app.patch('/api/admin/game-day-players/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);const p=req.body||{};
+  const numeric=['team_id','goals','conceded','assists','own_goals','saves'];
+  if(!Number.isSafeInteger(id)||id<1||numeric.some(k=>p[k]!==undefined&&(!Number.isSafeInteger(Number(p[k]))||Number(p[k])<(k==='team_id'?1:0)))||
+    (p.goalkeeper!==undefined&&typeof p.goalkeeper!=='boolean'))return res.status(400).json({error:'invalid_roster_update'});
+  try{
+    const r=await db.query(`UPDATE public.game_day_players SET
+      team_id=COALESCE($2,team_id),goals=COALESCE($3,goals),conceded=COALESCE($4,conceded),
+      assists=COALESCE($5,assists),own_goals=COALESCE($6,own_goals),saves=COALESCE($7,saves),
+      goalkeeper=COALESCE($8,goalkeeper)
+      WHERE id=$1 RETURNING id,game_day_id,player_id,team_id,goals,conceded,assists,own_goals,saves,goalkeeper,created_at`,
+      [id,...numeric.map(k=>p[k]===undefined?null:Number(p[k])),p.goalkeeper??null]);
+    if(!r.rows.length)return res.status(404).json({error:'roster_player_not_found'});
+    res.json(r.rows[0]);
+  }catch(e){console.error('Roster player update failed:',e.message);res.status(500).json({error:'roster_player_update_failed'});}
+});
+
+app.delete('/api/admin/game-day-players/:id', requireAuth, requireAdmin, async (req,res)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_roster_player_id'});
+  try{
+    const r=await db.query('DELETE FROM public.game_day_players WHERE id=$1 RETURNING id',[id]);
+    if(!r.rows.length)return res.status(404).json({error:'roster_player_not_found'});
+    res.json({success:true,id:r.rows[0].id});
+  }catch(e){console.error('Roster player deletion failed:',e.message);res.status(409).json({error:'roster_player_delete_conflict'});}
+});
+
 app.get('/api/account', requireAuth, async (req, res) => {
   try {
     const result = await db.query(`
