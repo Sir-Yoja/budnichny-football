@@ -172,5 +172,7 @@ jobs:
               echo "Public domain is blocking POST requests to the API."
               exit 1
             fi
+            echo "Recent administrator-authentication errors (message only):"
+            journalctl -u budnichny-football-api --since "30 minutes ago" --no-pager 2>/dev/null | grep -E "New admin login failed|Admin code verification failed|admin_auth_check_failed|Authentication middleware failed" | tail -n 40 || true
           '
           
