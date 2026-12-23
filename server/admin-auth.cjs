@@ -80,8 +80,8 @@ function registerAdminAuth(app, db) {
   app.post('/api/admin-auth/login', async (req,res)=>{
     res.setHeader('Cache-Control','no-store');
     const email=String(req.body?.email||req.body?.username||'').trim().toLowerCase(), password=req.body?.password;
-    if(!email||email.length>254||!/^\S+@\S+\.\S+$/.test(email)||typeof password!=='string'||password.length<12||password.length>1024)
-      return res.status(400).json({error:'invalid_credentials',message:'Проверь почту и пароль (не менее 12 символов).'});
+    if(!email||email.length>254||!/^\S+@\S+\.\S+$/.test(email)||typeof password!=='string'||password.length<8||password.length>1024)
+      return res.status(400).json({error:'invalid_credentials',message:'Проверь почту и пароль (не менее 8 символов).'});
     const ip=req.ip||req.socket.remoteAddress||'unknown', now=Date.now();
     const recent=(attempts.get(ip)||[]).filter(t=>t>now-15*60*1000);
     if(recent.length>=8)return res.status(429).json({error:'rate_limited',message:'Слишком много попыток. Попробуй позже.'});
