@@ -288,9 +288,16 @@ app.post('/api/auth/admin-email-code', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'invalid_action' });
   }
   if (action === 'send') {
+    const emailProvider = String(process.env.ADMIN_EMAIL_PROVIDER || 'resend').trim().toLowerCase();
     const resendKey = process.env.RESEND_API_KEY;
+    const rusenderToken = process.env.RUSENDER_API_TOKEN;
+    const rusenderKeyId = String(process.env.RUSENDER_KEY_ID || '').trim();
+    const rusenderFromEmail = String(process.env.RUSENDER_FROM_EMAIL || 'no-reply@tvoi-bf.ru').trim();
     const pepper = process.env.ADMIN_CODE_PEPPER;
-    if (!resendKey || !pepper || pepper.length < 32) {
+    const deliveryConfigured = emailProvider === 'rusender'
+      ? Boolean(rusenderToken && /^\\d+$/.test(rusenderKeyId) && Number(rusenderKeyId) > 0 && rusenderFromEmail)
+      : emailProvider === 'resend' && Boolean(resendKey);
+    if (!deliveryConfigured || !pepper || pepper.length < 32) {
       return res.status(503).json({ error: 'admin_email_not_configured',
         message: 'На сервере Beget не настроена отправка кода администратора.' });
     }
@@ -328,17 +335,42 @@ app.post('/api/auth/admin-email-code', requireAuth, async (req, res) => {
       client.release();
     }
     try {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + resendKey, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({
-          from: process.env.RESEND_FROM_EMAIL || 'Budnichny Football <onboarding@resend.dev>',
-          to: [ADMIN_EMAIL],
-          subject: 'Код входа в админку — Будничный футбол',
-          text: 'Код: ' + code + '. Действует 5 минут.'
-        })
-      });
+      const subject = 'Код входа в админку — Будничный футбол';
+      const textBody = 'Код: ' + code + '. Действует 5 минут.';
+      const response = emailProvider === 'rusender'
+        ? await fetch('https://api.rusender.ru/api/v1/external-mails/send/' + encodeURIComponent(rusenderKeyId), {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + rusenderToken,
+              'Content-Type': 'application/json',
+              Accept: 'application/json'
+            },
+            signal: AbortSignal.timeout(15000),
+            body: JSON.stringify({
+              idempotencyKey: 'bf-admin-code-' + String(challengeId),
+              mail: {
+                to: { email: ADMIN_EMAIL },
+                from: {
+                  email: rusenderFromEmail,
+                  name: process.env.RUSENDER_FROM_NAME || 'Budnichny Football'
+                },
+                subject,
+                text: textBody,
+                html: '<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;color:#17202a"><h2>Будничный футбол</h2><p>Код для входа в панель администратора:</p><div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:16px 0">' + code + '</div><p>Код действует 5 минут. Если вы не запрашивали вход, просто проигнорируйте это письмо.</p></div>'
+              }
+            })
+          })
+        : await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + resendKey, 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(15000),
+            body: JSON.stringify({
+              from: process.env.RESEND_FROM_EMAIL || 'Budnichny Football <onboarding@resend.dev>',
+              to: [ADMIN_EMAIL],
+              subject,
+              text: textBody
+            })
+          });
       if (!response.ok) {
         const detail = await response.text().catch(() => '');
         console.error('Administrator email delivery failed:', response.status, detail.slice(0, 300));
