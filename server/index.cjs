@@ -77,7 +77,7 @@ async function loadSessionUser(token) {
     SELECT
       u.id AS user_id,
       u.email,
-      s.session_id,
+      to_jsonb(s)->>'session_id' AS session_id,
       up.role,
       up.linked_player_id,
       COALESCE(
@@ -92,7 +92,7 @@ async function loadSessionUser(token) {
     WHERE s.token_hash = $1
       AND s.revoked_at IS NULL
       AND s.expires_at > NOW()
-    GROUP BY u.id, u.email, s.session_id, up.role, up.linked_player_id
+    GROUP BY u.id, u.email, to_jsonb(s)->>'session_id', up.role, up.linked_player_id
     LIMIT 1
   `, [tokenHash]);
   if (!result.rows.length) return null;
@@ -1180,36 +1180,6 @@ app.post('/api/auth/logout', async (req, res) => {
 // Новые CRUD-маршруты добавляются только с явными полями
 // и проверкой прав на каждую операцию.
 
-async function prepareDatabase() {
-  // Give every application session its own stable UUID. Admin email verification
-  // is bound to this database session identifier, never derived from the cookie.
-  await db.query(`
-    ALTER TABLE public.app_sessions
-      ADD COLUMN IF NOT EXISTS session_id uuid
-  `);
-  await db.query(`
-    UPDATE public.app_sessions
-    SET session_id = gen_random_uuid()
-    WHERE session_id IS NULL
-  `);
-  await db.query(`
-    ALTER TABLE public.app_sessions
-      ALTER COLUMN session_id SET DEFAULT gen_random_uuid(),
-      ALTER COLUMN session_id SET NOT NULL
-  `);
-  await db.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS app_sessions_session_id_uidx
-    ON public.app_sessions(session_id)
-  `);
-}
-
-prepareDatabase()
-  .then(() => {
-    app.listen(Number(process.env.PORT), '127.0.0.1', () => {
-      console.log(`API server listening on port ${process.env.PORT}`);
-    });
-  })
-  .catch(error => {
-    console.error('Database preparation failed:', error.message);
-    process.exit(1);
-  });
+app.listen(Number(process.env.PORT), '127.0.0.1', () => {
+  console.log(`API server listening on port ${process.env.PORT}`);
+});
