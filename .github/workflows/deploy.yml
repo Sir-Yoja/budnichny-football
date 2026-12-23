@@ -117,12 +117,15 @@ jobs:
                 exit 0
               fi
               sleep 2
+            fi
             done
             echo "API health check failed after restart"
             journalctl -u budnichny-football-api -n 40 --no-pager
             exit 1
-          '
+          fi
           echo "Verifying homepage response on Beget..."
           homepage="$(curl -fsS --retry 5 --retry-delay 2 -H "Host: tvoi-bf.ru" http://127.0.0.1/)"
           printf '%s' "$homepage" | grep -q '<div id="root"' || (echo "Homepage HTML is missing the React root" && exit 1)
           echo "Homepage returned HTTP 200 and contains the React root."
+          '
+          
