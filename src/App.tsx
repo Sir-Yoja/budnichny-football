@@ -64,11 +64,7 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
   return date&&date<=today&&games.some((game:any)=>String(game.game_day_id)===String(row.game_day_id))?date:'';
  }).filter(Boolean))).sort();
  const dayDistance=(from:string,to:string)=>Math.floor((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000);
- const gapPenalty=(gapDays:number)=>{
-  let penalty=0;
-  for(let threshold=8;threshold<=gapDays;threshold+=8)penalty+=0.08;
-  return Number(penalty.toFixed(2));
- };
+
  const previousDates=dates.filter(date=>date<DEBUFF_START_DATE),activeDates=dates.filter(date=>date>=DEBUFF_START_DATE);
  let streakDays=previousDates.length,lastAttendanceDate=previousDates[previousDates.length-1]||'';
  if(activeDates.length){
@@ -87,7 +83,6 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
 };
 const adminTeamName=(team:any)=>{const colors:Record<string,string>={'Пунктуальные':'Белые','Сообразительные':'Тёмные','Красивые':'Красные','Стильные':'Жёлтые'};const name=team?.name||'Команда';return colors[name]?`${name} (${colors[name]})`:name;};
 const isNonNegativeInteger=(value:any)=>value!==''&&value!==null&&value!==undefined&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
-const dayStatsHaveValues=(rows:any[])=>rows.some(x=>['goals','assists','conceded','own_goals','saves'].some(k=>(Number(x[k])||0)!==0));
 
 export default function App(){
   const frame=useRef<HTMLIFrameElement>(null);
@@ -174,45 +169,36 @@ export default function App(){
       if(response.ok){loadedBadges=await response.json();setPlayerAccountBadges(loadedBadges);}
     }catch(error){console.warn('Не удалось загрузить отметки аккаунтов игроков:',error);}
     try{
-      // Use the same canonical roster source as the displayed game-day count.
-      const attendanceDays=state?.dayPlayers||w.dayPlayers||[];
+      // Attendance calculations stay in the client, but all writes go through the Beget API.
+      const attendanceDays=apiLeague?.game_day_players||state?.dayPlayers||w.dayPlayers||[];
+      const attendanceGameDays=apiLeague?.game_days||state?.days||w.days||[];
+      const attendanceGames=apiLeague?.games||state?.games||w.games||[];
       for(const player of loadedPlayers){
-        // Admin accounts are exempt from every debuff condition. Also clean up any old manual flag.
+        // Protected administrator accounts are excluded locally; the API independently blocks edits.
         if(isProtectedAdminPlayer(player,loadedBadges)){
-          if(player.debuff_enabled||Number(player.debuff_amount)!==0){
-            if(apiLeague){player.debuff_enabled=false;player.debuff_amount=0;}
-            else{
-              const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id);
-              if(!cleared?.error){player.debuff_enabled=false;player.debuff_amount=0;}
-              else console.warn('Не удалось снять дебафф с администратора:',cleared.error);
-            }
-          }
+          player.debuff_enabled=false;
+          player.debuff_amount=0;
           continue;
         }
         if(!player.debuff_enabled)continue;
-        const effects=getAttendanceEffects(attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),state?.days||w.days||[],state?.games||w.games||[],undefined,player.cancelled_absence_dates);
-        // An active debuff is cleared as soon as attendance resets the current absence period.
-        // Check the threshold rather than today's date: refresh may happen days after the game.
+        const effects=getAttendanceEffects(
+          attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),
+          attendanceGameDays,attendanceGames,undefined,player.cancelled_absence_dates
+        );
         if(effects.candidateDebuff<=0){
-          if(apiLeague){player.debuff_enabled=false;player.debuff_amount=0;}
-          else{
-            const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id).eq('debuff_enabled',true);
-            if(!cleared?.error){player.debuff_enabled=false;player.debuff_amount=0;}
-            else console.warn('Не удалось автоматически снять дебафф:',cleared.error);
-          }
+          await apiPatch('/api/admin/players/'+player.id+'/debuff',{enabled:false,amount:0});
+          player.debuff_enabled=false;
+          player.debuff_amount=0;
           continue;
         }
         const currentAmount=Number(player.debuff_amount)||0;
         if(Math.abs(effects.totalDebuff-currentAmount)>0.001){
-          if(apiLeague)player.debuff_amount=effects.totalDebuff;
-          else{
-            const saved=await w.sb?.from('players').update({debuff_amount:effects.totalDebuff}).eq('id',player.id).eq('debuff_enabled',true);
-            if(!saved?.error)player.debuff_amount=effects.totalDebuff;
-          }
+          await apiPatch('/api/admin/players/'+player.id+'/debuff',{enabled:true,amount:effects.totalDebuff});
+          player.debuff_amount=effects.totalDebuff;
         }
       }
       setPlayers([...loadedPlayers]);
-    }catch(error){console.warn('Не удалось обновить эффекты посещаемости:',error);}
+    }catch(error){console.warn('Не удалось обновить эффекты посещаемости через Beget API:',error);}
     try{
       const current=(await w.sb?.auth.getSession())?.data?.session||null;
       setSession(current);
@@ -730,7 +716,7 @@ export default function App(){
 
     {loginOpen && <LoginModal onClose={()=>setLoginOpen(false)} onLogin={login} onVerify={verifyAdminCode}/>} 
     {newPlayerOpen && <PlayerModal onClose={()=>setNewPlayerOpen(false)} onSave={addPlayer}/>}
-    {newDayOpen && <CreateGameDayModal engine={getEngine()} onClose={()=>setNewDayOpen(false)} onSaved={async(createdDay)=>{setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);setTab('home');await refresh();setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);}}/>}
+    {newDayOpen && <CreateGameDayModal onClose={()=>setNewDayOpen(false)} onSaved={async(createdDay)=>{setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);setTab('home');await refresh();setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);}}/>}
     {editingPlayer && <PlayerModal player={editingPlayer} onClose={()=>setEditingPlayer(null)} onSave={updatePlayer}/>}
     {playerProfile && <PlayerProfileModal player={playerProfile} days={days} teams={teams} dayPlayers={dayPlayers} games={games} icons={icons} engine={getEngine()} isAdmin={showAdminView} isProtectedAdmin={isProtectedAdminPlayer(playerProfile,playerAccountBadges)} onToggleDebuff={togglePlayerDebuff} onToggleCancelledDay={togglePlayerCancelledDay} onClose={()=>setPlayerProfile(null)}/>}
     {dayModal!==null && <div className="legacy-modal-shell"><button className="shell-close" onClick={closeLegacyModal} aria-label="Закрыть окно"><X/></button></div>}
@@ -948,7 +934,7 @@ function AccountPage({session,adminVerified,players,days,games,teams,dayPlayers,
   </div>}
  </section>;
 }
-async function writeAdminHistory(engine:any,section:'accounts'|'moderation',action:string,description:string,target?:string,details:any={}){
+async function writeAdminHistory(section:'accounts'|'moderation',action:string,description:string,target?:string,details:any={}){
  await apiPost('/api/admin/history',{section,action,description,target:target||null,details});
 }
 function AdminActionHistory({engine,section}:{engine:any;section:'accounts'|'moderation'}){
@@ -976,9 +962,9 @@ function AccountRequestsAdmin({engine,players,onRefresh}:{engine:any;players:any
  const [rows,setRows]=useState<any[]>([]),[maxUses,setMaxUses]=useState('1'),[ttl,setTtl]=useState('14'),[busy,setBusy]=useState(false),[invite,setInvite]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState('');
  const load=async()=>{const r=await apiRequest('/api/admin/link-requests');setRows(r||[])};
  useEffect(()=>{load().catch(e=>setError(e.message||'Ошибка загрузки'))},[engine]);
- const create=async()=>{setBusy(true);setError('');setMessage('');setInvite('');try{const r=await apiPost('/api/admin/invitations',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setInvite(r.token);await writeAdminHistory(engine,'accounts','invitation_created','Создан код приглашения: '+maxUses+' использований, срок '+ttl+' дн.','Приглашение',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setMessage('Код создан. Скопируй его и отправь игроку лично.');}catch(e:any){setError(e.message||'Не удалось создать приглашение')}finally{setBusy(false)}};
+ const create=async()=>{setBusy(true);setError('');setMessage('');setInvite('');try{const r=await apiPost('/api/admin/invitations',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setInvite(r.token);await writeAdminHistory('accounts','invitation_created','Создан код приглашения: '+maxUses+' использований, срок '+ttl+' дн.','Приглашение',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setMessage('Код создан. Скопируй его и отправь игроку лично.');}catch(e:any){setError(e.message||'Не удалось создать приглашение')}finally{setBusy(false)}};
  const copyInvite=async()=>{try{await navigator.clipboard.writeText(invite);setMessage('Код скопирован. Можно отправлять игроку.');setError('')}catch{setError('Не удалось скопировать код. Выдели его и скопируй вручную.')}};
- const decide=async(id:number,decision:string)=>{const note=decision==='needs_correction'?prompt('Что нужно исправить?')||'Нужно уточнить данные':null;setBusy(true);setError('');try{await apiPost('/api/admin/link-requests/'+id+'/review',{decision,note});const req=rows.find(x=>x.id===id),playerName=players.find(x=>String(x.id)===String(req?.player_id))?.name||'Игрок #'+req?.player_id,decisionLabel=decision==='approved'?'подтвердил':decision==='rejected'?'отклонил':'вернул на уточнение';await writeAdminHistory(engine,'accounts','link_request_'+decision,'Ты '+decisionLabel+' заявку на привязку аккаунта: '+playerName+'.',playerName,{request_id:id,note});await load();await onRefresh()}catch(e:any){setError(e.message||'Не удалось обработать заявку')}finally{setBusy(false)}};
+ const decide=async(id:number,decision:string)=>{const note=decision==='needs_correction'?prompt('Что нужно исправить?')||'Нужно уточнить данные':null;setBusy(true);setError('');try{await apiPost('/api/admin/link-requests/'+id+'/review',{decision,note});const req=rows.find(x=>x.id===id),playerName=players.find(x=>String(x.id)===String(req?.player_id))?.name||'Игрок #'+req?.player_id,decisionLabel=decision==='approved'?'подтвердил':decision==='rejected'?'отклонил':'вернул на уточнение';await writeAdminHistory('accounts','link_request_'+decision,'Ты '+decisionLabel+' заявку на привязку аккаунта: '+playerName+'.',playerName,{request_id:id,note});await load();await onRefresh()}catch(e:any){setError(e.message||'Не удалось обработать заявку')}finally{setBusy(false)}};
  return <div className="account-links-page">
   <div className="admin-header account-links-header"><div><div className="eyebrow">АККАУНТЫ</div><h1>Приглашения и привязки</h1><p>Управление приглашениями и подтверждение связи аккаунтов игроков.</p></div><div className="account-links-pending"><strong>{rows.length}</strong><span>Ожидают проверки</span></div></div>
   <AdminUsersDirectory engine={engine}/>
@@ -1007,8 +993,8 @@ function MatchStatsModeration({engine,players,days,games,teams,dayPlayers,onRefr
  const [dayFilter,setDayFilter]=useState(''),[gameFilter,setGameFilter]=useState(''),[teamFilter,setTeamFilter]=useState(''),[statusFilter,setStatusFilter]=useState('pending');
  const load=async()=>{const r=await apiRequest('/api/admin/stats');setRows(r||[]);};
  useEffect(()=>{load().catch(e=>setError(e.message||'Не удалось загрузить очередь'))},[engine]);
- const review=async(id:number,decision:string)=>{const note=decision==='approved'?null:(prompt(decision==='needs_correction'?'Что игроку нужно исправить?':'Причина отклонения (необязательно)')||null);setBusy(true);setError('');setMessage('');try{await apiPost('/api/admin/stats/'+id+'/review',{decision,note});const stat=rows.find(x=>Number(x.id)===Number(id)),playerName=players.find(x=>String(x.id)===String(stat?.player_id))?.name||'Игрок #'+stat?.player_id,decisionLabel=decision==='approved'?'подтвердил статистику':decision==='rejected'?'отклонил статистику':'вернул статистику на исправление';await writeAdminHistory(engine,'moderation','stat_'+decision,'Ты '+decisionLabel+': '+playerName+'.',playerName,{stat_id:id,game_id:stat?.game_id,game_day_id:stat?.game_day_id,note});await load();await onRefresh();setMessage('Решение сохранено.');}catch(e:any){setError(e?.message||'Не удалось обработать запись.');}finally{setBusy(false);}};
- const saveConsensusScore=async(game:any,score:any)=>{if(!game||!score)return;if(!window.confirm(`Зафиксировать официальный счёт матча ${score.label}?`))return;setBusy(true);setError('');setMessage('');try{await apiPatch('/api/admin/games/'+game.id+'/score',{score_a:score.a,score_b:score.b});const ta=teams.find(x=>String(x.id)===String(game.team_a_id)),tb=teams.find(x=>String(x.id)===String(game.team_b_id)),matchName=(ta?.name||'Команда A')+' — '+(tb?.name||'Команда B');await writeAdminHistory(engine,'moderation','official_score_updated','Ты установил официальный счёт '+score.label+': '+matchName+'.',matchName,{game_id:game.id,score_a:score.a,score_b:score.b});await onRefresh();setMessage('Официальный счёт матча обновлён. Заявки игроков при этом не изменены.');}catch(e:any){setError(e?.message||'Не удалось обновить счёт матча.');}finally{setBusy(false);}};
+ const review=async(id:number,decision:string)=>{const note=decision==='approved'?null:(prompt(decision==='needs_correction'?'Что игроку нужно исправить?':'Причина отклонения (необязательно)')||null);setBusy(true);setError('');setMessage('');try{await apiPost('/api/admin/stats/'+id+'/review',{decision,note});const stat=rows.find(x=>Number(x.id)===Number(id)),playerName=players.find(x=>String(x.id)===String(stat?.player_id))?.name||'Игрок #'+stat?.player_id,decisionLabel=decision==='approved'?'подтвердил статистику':decision==='rejected'?'отклонил статистику':'вернул статистику на исправление';await writeAdminHistory('moderation','stat_'+decision,'Ты '+decisionLabel+': '+playerName+'.',playerName,{stat_id:id,game_id:stat?.game_id,game_day_id:stat?.game_day_id,note});await load();await onRefresh();setMessage('Решение сохранено.');}catch(e:any){setError(e?.message||'Не удалось обработать запись.');}finally{setBusy(false);}};
+ const saveConsensusScore=async(game:any,score:any)=>{if(!game||!score)return;if(!window.confirm(`Зафиксировать официальный счёт матча ${score.label}?`))return;setBusy(true);setError('');setMessage('');try{await apiPatch('/api/admin/games/'+game.id+'/score',{score_a:score.a,score_b:score.b});const ta=teams.find(x=>String(x.id)===String(game.team_a_id)),tb=teams.find(x=>String(x.id)===String(game.team_b_id)),matchName=(ta?.name||'Команда A')+' — '+(tb?.name||'Команда B');await writeAdminHistory('moderation','official_score_updated','Ты установил официальный счёт '+score.label+': '+matchName+'.',matchName,{game_id:game.id,score_a:score.a,score_b:score.b});await onRefresh();setMessage('Официальный счёт матча обновлён. Заявки игроков при этом не изменены.');}catch(e:any){setError(e?.message||'Не удалось обновить счёт матча.');}finally{setBusy(false);}};
  const filteredRows=rows.filter(r=>(!dayFilter||String(r.game_day_id)===dayFilter)&&(!gameFilter||String(r.game_id)===gameFilter)&&(!teamFilter||String(r.team_id)===teamFilter)&&(!statusFilter||statusFilter==='all'||r.status===statusFilter));
  const groups=new Map<string,any[]>();filteredRows.forEach(r=>{const key=String(r.game_day_id)+'-'+String(r.game_id);groups.set(key,[...(groups.get(key)||[]),r]);});
  const statusLabel=(s:string)=>s==='pending'?'Ожидает':s==='approved'?'Подтверждено':s==='rejected'?'Отклонено':'На исправление';
@@ -1080,10 +1066,8 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
       rosterNow.forEach(x=>{empty[String(x.player_id)]={goals:0,assists:0,conceded:0,own_goals:0,saves:0,goalkeeper:!!x.goalkeeper};});
       setDraft(empty);setStatsLoading(true);
       try{
-        const result=await engine?.sb?.from('game_player_stats').select('*').eq('game_id',game.id);
-        if(result?.error)throw result.error;
+        const rows=await apiRequest('/api/admin/games/'+game.id+'/statistics');
         if(cancelled)return;
-        const rows=result?.data||[];
         const next={...empty};
         rows.forEach((x:any)=>{next[String(x.player_id)]={goals:+x.goals||0,assists:+x.assists||0,conceded:+x.conceded||0,own_goals:+x.own_goals||0,saves:+x.saves||0,goalkeeper:!!x.goalkeeper};});
         setDraft(next);
@@ -1151,7 +1135,7 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
 }
 
 
-function CreateGameDayModal({engine,onClose,onSaved}:{engine:any;onClose:()=>void;onSaved:(day:any)=>Promise<void>}){
+function CreateGameDayModal({onClose,onSaved}:{onClose:()=>void;onSaved:(day:any)=>Promise<void>}){
   const localToday=()=>{const d=new Date();const y=d.getFullYear();const m=String(d.getMonth()+1).padStart(2,'0');const day=String(d.getDate()).padStart(2,'0');return `${y}-${m}-${day}`;};
   const [date,setDate]=useState(localToday);
   const [time,setTime]=useState('20:00');
