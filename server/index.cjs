@@ -159,6 +159,32 @@ app.get('/api/auth/session', async (req, res) => {
 });
 
 
+
+/**
+ * Public badge metadata ported from get_player_account_badges().
+ * Exposes only player ID and two public booleans.
+ */
+app.get('/api/player-account-badges', async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT
+        up.linked_player_id AS player_id,
+        COALESCE(u.raw_app_meta_data -> 'providers', '[]'::jsonb) ? 'custom:telegram'
+          AS telegram_connected,
+        (u.id = '888c101b-d99b-4e8c-8c68-ff0a7e61badd'::uuid) AS is_admin
+      FROM public.user_profiles up
+      JOIN auth.users u ON u.id = up.user_id
+      WHERE up.linked_player_id IS NOT NULL
+      ORDER BY up.linked_player_id
+    `);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Player account badges loading failed:', error.message);
+    res.status(500).json({ error: 'player_account_badges_loading_failed' });
+  }
+});
+
 // Публичные данные лиги: только необходимые поля.
 // Статистика матчей публикуется только после одобрения модератором.
 app.get('/api/league', async (req, res) => {
