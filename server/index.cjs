@@ -208,8 +208,8 @@ app.get('/api/health', async (req, res) => {
 });
 
 // Проверка собственной серверной сессии
-// Local administrator password login. Password hashes are the existing Supabase bcrypt hashes,
-// verified locally in PostgreSQL; no request is sent to Supabase Auth.
+// Local email/password login for existing accounts. Password hashes are the existing
+// Supabase bcrypt hashes, verified locally in PostgreSQL; no request is sent to Supabase Auth.
 const adminLoginAttempts = new Map();
 app.post('/api/auth/login', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -218,11 +218,9 @@ app.post('/api/auth/login', async (req, res) => {
   if (!submittedEmail || typeof password !== 'string' || password.length < 1 || password.length > 1024) {
     return res.status(400).json({ error: 'invalid_credentials', message: 'Введите email и пароль.' });
   }
-  const allowedAdminEmails = new Set([ADMIN_LOGIN_EMAIL, ADMIN_EMAIL]);
-  if (!allowedAdminEmails.has(submittedEmail)) {
-    return res.status(401).json({ error: 'invalid_credentials', message: 'Неверный email или пароль.' });
-  }
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  const isAdminLogin = submittedEmail === ADMIN_LOGIN_EMAIL || submittedEmail === ADMIN_EMAIL;
+  const loginEmail = isAdminLogin ? ADMIN_LOGIN_EMAIL : submittedEmail;
+  const ip = String(req.socket.remoteAddress || 'unknown');
   const now = Date.now();
   const recentAttempts = (adminLoginAttempts.get(ip) || []).filter(time => time > now - 15 * 60 * 1000);
   if (recentAttempts.length >= 10) {
@@ -235,13 +233,13 @@ app.post('/api/auth/login', async (req, res) => {
       SELECT u.id, u.email,
         COALESCE(u.raw_app_meta_data -> 'providers', '[]'::jsonb) AS providers
       FROM auth.users u
-      WHERE u.id = $1
-        AND lower(u.email) = lower($2)
+      WHERE lower(u.email) = lower($1)
+        AND ($2::uuid IS NULL OR u.id = $2::uuid)
         AND u.encrypted_password IS NOT NULL
         AND u.encrypted_password <> ''
         AND extensions.crypt($3, u.encrypted_password) = u.encrypted_password
       LIMIT 1
-    `, [ADMIN_USER_ID, ADMIN_LOGIN_EMAIL, password]);
+    `, [loginEmail, isAdminLogin ? ADMIN_USER_ID : null, password]);
     if (!login.rows.length) {
       return res.status(401).json({ error: 'invalid_credentials', message: 'Неверный email или пароль.' });
     }
@@ -270,9 +268,9 @@ app.post('/api/auth/login', async (req, res) => {
       user_metadata: {}
     }});
   } catch (error) {
-    console.error('Local administrator login failed:', error.message);
+    console.error('Local email login failed:', error.message);
     res.status(503).json({ error: 'local_admin_login_unavailable',
-      message: 'Локальная проверка пароля временно недоступна. Проверьте конфигурацию базы данных.' });
+      message: 'Локальная проверка пароля временно недоступна. Попробуйте позже.' });
   }
 });
 
