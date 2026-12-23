@@ -67,6 +67,7 @@ jobs:
           node --check server/index.cjs
           node --check server/admin-auth.cjs
           node --check server/setup-admin.cjs
+          node --check server/migrate-supabase-images.cjs
 
       - name: Build
         run: npm run build
@@ -114,7 +115,7 @@ jobs:
             git fetch origin main
             git pull --ff-only origin main
             npm ci --no-audit --no-fund
-            npm install --no-save --package-lock=false --no-audit --no-fund sharp@0.34.5
+            npm install --no-save --package-lock=false --no-audit --no-fund dotenv pg express cors sharp@0.34.5
             npm run build
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_auth.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261223_admin_username_login.sql
