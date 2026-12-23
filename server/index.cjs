@@ -804,6 +804,46 @@ app.post('/api/admin/game-day-players', requireAuth, requireAdmin, async (req,re
   }catch(e){console.error('Roster player creation failed:',e.message);res.status(409).json({error:'roster_player_creation_failed'});}
 });
 
+app.put('/api/admin/game-days/:id/roster', requireAuth, requireAdmin, async (req,res)=>{
+  const gameDayId=Number(req.params.id);const rows=req.body?.players;
+  if(!Number.isSafeInteger(gameDayId)||gameDayId<1||!Array.isArray(rows)||rows.length>100)
+    return res.status(400).json({error:'invalid_roster_payload'});
+  const seen=new Set();
+  for(const p of rows){
+    const playerId=Number(p?.player_id),teamId=Number(p?.team_id);
+    const stats=['goals','conceded','assists','own_goals','saves'].map(k=>Number(p?.[k]??0));
+    if(!Number.isSafeInteger(playerId)||playerId<1||!Number.isSafeInteger(teamId)||teamId<1||
+      seen.has(playerId)||stats.some(x=>!Number.isSafeInteger(x)||x<0)||
+      (p?.goalkeeper!==undefined&&typeof p.goalkeeper!=='boolean'))
+      return res.status(400).json({error:'invalid_roster_player'});
+    seen.add(playerId);
+  }
+  const client=await db.connect();
+  try{
+    await client.query('BEGIN');
+    const saved=[];
+    for(const p of rows){
+      const r=await client.query(`INSERT INTO public.game_day_players
+        (game_day_id,player_id,team_id,goals,conceded,assists,own_goals,saves,goalkeeper)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        ON CONFLICT(game_day_id,player_id) DO UPDATE SET
+          team_id=EXCLUDED.team_id,goals=EXCLUDED.goals,conceded=EXCLUDED.conceded,
+          assists=EXCLUDED.assists,own_goals=EXCLUDED.own_goals,saves=EXCLUDED.saves,
+          goalkeeper=EXCLUDED.goalkeeper
+        RETURNING id,game_day_id,player_id,team_id,goals,conceded,assists,own_goals,saves,goalkeeper,created_at`,
+        [gameDayId,Number(p.player_id),Number(p.team_id),Number(p.goals??0),Number(p.conceded??0),
+         Number(p.assists??0),Number(p.own_goals??0),Number(p.saves??0),!!p.goalkeeper]);
+      saved.push(r.rows[0]);
+    }
+    const ids=[...seen];
+    if(ids.length)await client.query('DELETE FROM public.game_day_players WHERE game_day_id=$1 AND NOT (player_id=ANY($2::bigint[]))',[gameDayId,ids]);
+    else await client.query('DELETE FROM public.game_day_players WHERE game_day_id=$1',[gameDayId]);
+    await client.query('COMMIT');
+    res.json(saved);
+  }catch(e){await client.query('ROLLBACK');console.error('Roster replacement failed:',e.message);res.status(500).json({error:'roster_replacement_failed'});}
+  finally{client.release();}
+});
+
 app.patch('/api/admin/game-day-players/:id', requireAuth, requireAdmin, async (req,res)=>{
   const id=Number(req.params.id);const p=req.body||{};
   const numeric=['team_id','goals','conceded','assists','own_goals','saves'];
