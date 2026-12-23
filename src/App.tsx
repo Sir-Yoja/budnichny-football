@@ -854,13 +854,13 @@ function AccountPage({session,adminVerified,players,days,games,teams,dayPlayers,
  const [authMode,setAuthMode]=useState<'login'|'register'>('login'),[authEmail,setAuthEmail]=useState(''),[authPassword,setAuthPassword]=useState(''),[authBusy,setAuthBusy]=useState(false),[authMessage,setAuthMessage]=useState('');
  const [selectedDay,setSelectedDay]=useState(''),[selectedGame,setSelectedGame]=useState(''),[reportedScoreA,setReportedScoreA]=useState(''),[reportedScoreB,setReportedScoreB]=useState(''),[playerComment,setPlayerComment]=useState(''),[statDraft,setStatDraft]=useState({goals:0,assists:0,own_goals:0,saves:0,conceded:0,goalkeeper:false});
  const load=async()=>{
-  if(!session?.user?.id||!engine?.sb){setProfile(null);setRequests([]);setMyStats([]);return;}
-  const [p,r,s]=await Promise.all([
-   engine.sb.from('user_profiles').select('user_id,role,linked_player_id').eq('user_id',session.user.id).maybeSingle(),
-   engine.sb.from('player_link_requests').select('id,player_id,status,note,review_note,created_at,reviewed_at').eq('user_id',session.user.id).order('created_at',{ascending:false}).limit(10),
-   engine.sb.from('game_player_stat_submissions').select('id,game_id,game_day_id,player_id,status,moderation_note,reported_score_a,reported_score_b,player_comment,goals,assists,own_goals,saves,conceded,goalkeeper,created_at').eq('submitted_by',session.user.id).order('created_at',{ascending:false}).limit(30)
+  if(!session?.user?.id){setProfile(null);setRequests([]);setMyStats([]);return;}
+  const [account,requests,stats]=await Promise.all([
+   apiRequest('/api/account'),
+   apiRequest('/api/account/link-requests'),
+   apiRequest('/api/account/stats')
   ]);
-  if(p.error)throw p.error;if(r.error)throw r.error;if(s.error)throw s.error;setProfile(p.data);setRequests(r.data||[]);setMyStats(s.data||[]);
+  setProfile(account.profile||null);setRequests(requests||[]);setMyStats(stats||[]);
  };
  useEffect(()=>{let alive=true;load().catch(e=>alive&&setError(e.message||'Не удалось загрузить кабинет'));return()=>{alive=false}},[session?.user?.id,engine]);
  const eligibleGames=games.filter(g=>dayPlayers.some(dp=>String(dp.player_id)===String(profile?.linked_player_id)&&String(dp.game_day_id)===String(g.game_day_id)&&(String(dp.team_id)===String(g.team_a_id)||String(dp.team_id)===String(g.team_b_id)))&&!myStats.some(row=>String(row.game_id)===String(g.id)&&row.status!=='needs_correction'));
@@ -879,14 +879,14 @@ function AccountPage({session,adminVerified,players,days,games,teams,dayPlayers,
   setBusy(true);setError('');setMessage('');
   try{
    const payload={game_id:game.id,game_day_id:game.game_day_id,player_id:profile.linked_player_id,team_id:roster.team_id,goals:Number(statDraft.goals),assists:Number(statDraft.assists),own_goals:Number(statDraft.own_goals),saves:Number(statDraft.saves),conceded:Number(statDraft.conceded),goalkeeper:!!statDraft.goalkeeper,reported_score_a:Number(reportedScoreA),reported_score_b:Number(reportedScoreB),player_comment:playerComment.trim()||null};
-   const saved=await engine.sb.rpc('submit_match_stat',{p_payload:payload});if(saved.error)throw saved.error;
+   await apiPost('/api/account/stats',payload);
    setMessage('Статистика и счёт отправлены на проверку. В рейтинг они попадут после подтверждения администратором.');setSelectedGame('');setReportedScoreA('');setReportedScoreB('');setPlayerComment('');setStatDraft({goals:0,assists:0,own_goals:0,saves:0,conceded:0,goalkeeper:false});await load();
   }catch(e:any){setError(e?.message||'Не удалось отправить статистику.');}finally{setBusy(false);}
  };
  const submit=async()=>{
   if(!selected||!token.trim()){setError('Выбери себя в списке и введи код приглашения.');return;}
   setBusy(true);setError('');setMessage('');
-  try{const normalizedToken=token.replace(/[^a-fA-F0-9]/g,'').toLowerCase();if(normalizedToken.length!==64)throw new Error('Код должен содержать 64 символа. Скопируй его заново из сообщения администратора.');const r=await engine.sb.rpc('request_player_link',{p_player_id:Number(selected),p_invitation_token:normalizedToken,p_note:note.trim()||null});if(r.error){if(String(r.error.message||'').includes('invitation_invalid_or_expired'))throw new Error('Код не найден, истёк или уже исчерпал лимит использований. Проверь, что скопирован весь код из последнего приглашения.');throw r.error;}setMessage('Заявка отправлена администратору. После проверки привязка появится в кабинете.');setToken('');setNote('');await load();}
+  try{const normalizedToken=token.replace(/[^a-fA-F0-9]/g,'').toLowerCase();if(normalizedToken.length!==64)throw new Error('Код должен содержать 64 символа. Скопируй его заново из сообщения администратора.');await apiPost('/api/account/link-requests',{player_id:Number(selected),invitation_token:normalizedToken,note:note.trim()||null});setMessage('Заявка отправлена администратору. После проверки привязка появится в кабинете.');setToken('');setNote('');await load();}
   catch(e:any){setError(e?.message||'Не удалось отправить заявку.');}finally{setBusy(false);}
  };
  const authenticateSocial=async(provider:string)=>{setAuthBusy(true);setError('');setAuthMessage('');try{await onLoginSocial(provider);}catch(e:any){setError(e?.message||'Не удалось войти через выбранный сервис.');}finally{setAuthBusy(false);}};
