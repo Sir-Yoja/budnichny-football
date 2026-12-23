@@ -185,6 +185,8 @@ jobs:
               exit 1
             fi
             echo "Recent administrator-authentication errors (message only):"
-            journalctl -u budnichny-football-api --since "30 minutes ago" --no-pager 2>/dev/null | grep -E "New admin login failed|Admin code verification failed|admin_auth_check_failed|Authentication middleware failed" | tail -n 40 || true
+            journalctl -u budnichny-football-api --since "2 hours ago" --no-pager 2>/dev/null | grep -E "Admin password login failed|Admin authenticator verification failed|admin_auth_check_failed|session_check_failed|Authentication middleware failed|error:" | tail -n 80 || true
+            echo "Administrator account readiness (counts only):"
+            sudo -u postgres psql -d budnichny_football -Atc "SELECT count(*) FILTER (WHERE is_active), count(*) FROM public.admin_users;"
           '
           
