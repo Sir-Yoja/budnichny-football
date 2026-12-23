@@ -211,6 +211,16 @@ app.post('/api/auth/session', async (req, res) => {
     if (!verified.ok) return res.status(401).json({ error: 'supabase_session_invalid' });
     const user = await verified.json();
     if (!user?.id) return res.status(401).json({ error: 'supabase_session_invalid' });
+    // Preserve Supabase's verified auth session UUID so email verification and
+    // Beget admin authorization refer to exactly the same login session.
+    let claims;
+    try { claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8')); }
+    catch { return res.status(401).json({ error: 'supabase_session_invalid' }); }
+    const authSessionId = claims?.session_id;
+    if (typeof authSessionId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(authSessionId)) {
+      return res.status(401).json({ error: 'supabase_session_id_missing' });
+    }
     const token = crypto.randomBytes(32).toString('hex');
     const tokenHash = hashToken(token);
     const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000);
@@ -219,9 +229,12 @@ app.post('/api/auth/session', async (req, res) => {
       await db.query('UPDATE public.app_sessions SET revoked_at=NOW() WHERE token_hash=$1 AND revoked_at IS NULL', [hashToken(oldToken)]);
     }
     await db.query(`
-      INSERT INTO public.app_sessions (token_hash,user_id,expires_at)
-      VALUES ($1,$2,$3)
-    `, [tokenHash,user.id,expiresAt]);
+      INSERT INTO public.app_sessions (token_hash,user_id,expires_at,session_id)
+      VALUES ($1,$2,$3,$4)
+      ON CONFLICT (session_id) DO UPDATE SET
+        token_hash=EXCLUDED.token_hash,user_id=EXCLUDED.user_id,
+        expires_at=EXCLUDED.expires_at,revoked_at=NULL,last_seen_at=NOW()
+    `, [tokenHash,user.id,expiresAt,authSessionId]);
     res.setHeader('Set-Cookie',
       `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS*86400}${COOKIE_SECURE?'; Secure':''}`);
     const sessionUser = await loadSessionUser(token);
