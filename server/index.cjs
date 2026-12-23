@@ -77,6 +77,7 @@ async function loadSessionUser(token) {
     SELECT
       u.id AS user_id,
       u.email,
+      s.session_id,
       up.role,
       up.linked_player_id,
       COALESCE(
@@ -91,7 +92,7 @@ async function loadSessionUser(token) {
     WHERE s.token_hash = $1
       AND s.revoked_at IS NULL
       AND s.expires_at > NOW()
-    GROUP BY u.id, u.email, up.role, up.linked_player_id
+    GROUP BY u.id, u.email, s.session_id, up.role, up.linked_player_id
     LIMIT 1
   `, [tokenHash]);
   if (!result.rows.length) return null;
@@ -103,23 +104,14 @@ async function loadSessionUser(token) {
 }
 
 
-function sessionUuidFromToken(token) {
-  const hex = crypto.createHash('sha256').update('bf-admin-session:' + token).digest('hex').slice(0, 32);
-  return [
-    hex.slice(0, 8), hex.slice(8, 12),
-    '4' + hex.slice(13, 16),
-    ((parseInt(hex[16], 16) & 3) | 8).toString(16) + hex.slice(17, 20),
-    hex.slice(20, 32)
-  ].join('-');
-}
-
 async function requireAdmin(req, res, next) {
   try {
     const token = getCookie(req, COOKIE_NAME);
     if (!req.auth || req.auth.user_id !== '888c101b-d99b-4e8c-8c68-ff0a7e61badd' || !token) {
       return res.status(403).json({ error: 'admin_required' });
     }
-    const sessionId = sessionUuidFromToken(token);
+    const sessionId = req.auth.session_id;
+    if (!sessionId) return res.status(403).json({ error: 'admin_session_unavailable' });
     const verified = await db.query(`
       SELECT 1
       FROM public.admin_email_challenges
@@ -842,6 +834,36 @@ app.post('/api/auth/logout', async (req, res) => {
 // Новые CRUD-маршруты добавляются только с явными полями
 // и проверкой прав на каждую операцию.
 
-app.listen(Number(process.env.PORT), '127.0.0.1', () => {
-  console.log(`API server listening on port ${process.env.PORT}`);
-});
+async function prepareDatabase() {
+  // Give every application session its own stable UUID. Admin email verification
+  // is bound to this database session identifier, never derived from the cookie.
+  await db.query(`
+    ALTER TABLE public.app_sessions
+      ADD COLUMN IF NOT EXISTS session_id uuid
+  `);
+  await db.query(`
+    UPDATE public.app_sessions
+    SET session_id = gen_random_uuid()
+    WHERE session_id IS NULL
+  `);
+  await db.query(`
+    ALTER TABLE public.app_sessions
+      ALTER COLUMN session_id SET DEFAULT gen_random_uuid(),
+      ALTER COLUMN session_id SET NOT NULL
+  `);
+  await db.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS app_sessions_session_id_uidx
+    ON public.app_sessions(session_id)
+  `);
+}
+
+prepareDatabase()
+  .then(() => {
+    app.listen(Number(process.env.PORT), '127.0.0.1', () => {
+      console.log(`API server listening on port ${process.env.PORT}`);
+    });
+  })
+  .catch(error => {
+    console.error('Database preparation failed:', error.message);
+    process.exit(1);
+  });
