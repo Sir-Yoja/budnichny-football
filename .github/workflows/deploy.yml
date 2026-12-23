@@ -123,6 +123,10 @@ jobs:
               echo "ADMIN_CODE_PEPPER=$(openssl rand -hex 32)" >> server/.env
             fi
             if grep -qE "^ADMIN_CODE_PEPPER=.{32,}" server/.env; then echo ADMIN_CODE_PEPPER=configured; else echo ADMIN_CODE_PEPPER=MISSING; fi
+            if ! grep -qE "^ADMIN_TOTP_ENCRYPTION_KEY=[a-fA-F0-9]{64}$" server/.env; then
+              echo "ADMIN_TOTP_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> server/.env
+            fi
+            echo "ADMIN_TOTP_ENCRYPTION_KEY=configured"
             if grep -qE "^RESEND_API_KEY=.+" server/.env; then echo RESEND_API_KEY=configured; else echo RESEND_API_KEY=MISSING; fi
             systemctl restart budnichny-football-api
             # The current Nginx site only proxies selected GET API paths.
