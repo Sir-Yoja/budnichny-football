@@ -174,45 +174,36 @@ export default function App(){
       if(response.ok){loadedBadges=await response.json();setPlayerAccountBadges(loadedBadges);}
     }catch(error){console.warn('Не удалось загрузить отметки аккаунтов игроков:',error);}
     try{
-      // Use the same canonical roster source as the displayed game-day count.
-      const attendanceDays=state?.dayPlayers||w.dayPlayers||[];
+      // Attendance calculations stay in the client, but all writes go through the Beget API.
+      const attendanceDays=apiLeague?.game_day_players||state?.dayPlayers||w.dayPlayers||[];
+      const attendanceGameDays=apiLeague?.game_days||state?.days||w.days||[];
+      const attendanceGames=apiLeague?.games||state?.games||w.games||[];
       for(const player of loadedPlayers){
-        // Admin accounts are exempt from every debuff condition. Also clean up any old manual flag.
+        // Protected administrator accounts are excluded locally; the API independently blocks edits.
         if(isProtectedAdminPlayer(player,loadedBadges)){
-          if(player.debuff_enabled||Number(player.debuff_amount)!==0){
-            if(apiLeague){player.debuff_enabled=false;player.debuff_amount=0;}
-            else{
-              const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id);
-              if(!cleared?.error){player.debuff_enabled=false;player.debuff_amount=0;}
-              else console.warn('Не удалось снять дебафф с администратора:',cleared.error);
-            }
-          }
+          player.debuff_enabled=false;
+          player.debuff_amount=0;
           continue;
         }
         if(!player.debuff_enabled)continue;
-        const effects=getAttendanceEffects(attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),state?.days||w.days||[],state?.games||w.games||[],undefined,player.cancelled_absence_dates);
-        // An active debuff is cleared as soon as attendance resets the current absence period.
-        // Check the threshold rather than today's date: refresh may happen days after the game.
+        const effects=getAttendanceEffects(
+          attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),
+          attendanceGameDays,attendanceGames,undefined,player.cancelled_absence_dates
+        );
         if(effects.candidateDebuff<=0){
-          if(apiLeague){player.debuff_enabled=false;player.debuff_amount=0;}
-          else{
-            const cleared=await w.sb?.from('players').update({debuff_enabled:false,debuff_amount:0}).eq('id',player.id).eq('debuff_enabled',true);
-            if(!cleared?.error){player.debuff_enabled=false;player.debuff_amount=0;}
-            else console.warn('Не удалось автоматически снять дебафф:',cleared.error);
-          }
+          await apiPatch('/api/admin/players/'+player.id+'/debuff',{enabled:false,amount:0});
+          player.debuff_enabled=false;
+          player.debuff_amount=0;
           continue;
         }
         const currentAmount=Number(player.debuff_amount)||0;
         if(Math.abs(effects.totalDebuff-currentAmount)>0.001){
-          if(apiLeague)player.debuff_amount=effects.totalDebuff;
-          else{
-            const saved=await w.sb?.from('players').update({debuff_amount:effects.totalDebuff}).eq('id',player.id).eq('debuff_enabled',true);
-            if(!saved?.error)player.debuff_amount=effects.totalDebuff;
-          }
+          await apiPatch('/api/admin/players/'+player.id+'/debuff',{enabled:true,amount:effects.totalDebuff});
+          player.debuff_amount=effects.totalDebuff;
         }
       }
       setPlayers([...loadedPlayers]);
-    }catch(error){console.warn('Не удалось обновить эффекты посещаемости:',error);}
+    }catch(error){console.warn('Не удалось обновить эффекты посещаемости через Beget API:',error);}
     try{
       const current=(await w.sb?.auth.getSession())?.data?.session||null;
       setSession(current);
