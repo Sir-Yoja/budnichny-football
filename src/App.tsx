@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronRight, CircleUserRound, LayoutDashboard, LogIn, LogOut, Menu, Pencil, Plus, Shield, Trophy, Users, X, Trash2, RefreshCw, Zap, Mail, Send } from 'lucide-react';
+import { CalendarDays, ChevronRight, CircleUserRound, LayoutDashboard, LogIn, LogOut, Menu, Pencil, Plus, Shield, Trophy, Users, X, Trash2, RefreshCw, Zap, Mail, Send, Image as ImageIcon } from 'lucide-react';
 import activeWizardImage from './assets/wizard-approved.webp';
 import normalWizardImage from './assets/wizard-approved.webp';
 
