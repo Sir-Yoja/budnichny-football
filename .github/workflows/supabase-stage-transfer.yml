@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$PGPASSWORD" || (echo "SUPABASE_DB_PASSWORD secret is missing" && exit 1)
-          pg_dump --host=db.hucunqgqsspwjcvozzll.supabase.co --port=5432 --username=postgres --dbname=postgres --format=custom --schema=public --no-owner --no-acl --no-password --verbose --file=supabase-public-stage.dump
+          pg_dump --host=aws-0-eu-west-2.pooler.supabase.com --port=5432 --username=postgres.hucunqgqsspwjcvozzll --dbname=postgres --format=custom --schema=public --no-owner --no-acl --no-password --verbose --file=supabase-public-stage.dump
           test -s supabase-public-stage.dump
           echo "SOURCE_EXPORT_OK"
           sha256sum supabase-public-stage.dump
