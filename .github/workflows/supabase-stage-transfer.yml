@@ -1,0 +1,53 @@
+name: Supabase data transfer staging
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/supabase-stage-transfer.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  stage-transfer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Export Supabase public database securely
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$PGPASSWORD" || (echo "SUPABASE_DB_PASSWORD secret is missing" && exit 1)
+          pg_dump --host=db.hucunqgqsspwjcvozzll.supabase.co --port=5432 --username=postgres --dbname=postgres --format=custom --schema=public --no-owner --no-acl --no-password --verbose --file=supabase-public-stage.dump
+          test -s supabase-public-stage.dump
+          echo "SOURCE_EXPORT_OK"
+          sha256sum supabase-public-stage.dump
+
+      - name: Upload export to Beget and restore into isolated staging database
+        env:
+          BEGET_SSH_KEY_B64: ${{ secrets.BEGET_SSH_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$BEGET_SSH_KEY_B64"
+          install -m 700 -d ~/.ssh
+          printf '%s' "$BEGET_SSH_KEY_B64" | base64 --decode > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H 159.194.225.204 >> ~/.ssh/known_hosts 2>/dev/null
+          scp -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes supabase-public-stage.dump root@159.194.225.204:/tmp/supabase-public-stage.dump
+          ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes root@159.194.225.204 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          test -s /tmp/supabase-public-stage.dump
+          sudo -u postgres dropdb --if-exists bf_supabase_stage
+          sudo -u postgres createdb bf_supabase_stage
+          sudo -u postgres pg_restore --exit-on-error --no-owner --no-acl --dbname=bf_supabase_stage /tmp/supabase-public-stage.dump
+          echo "STAGING_RESTORE_OK"
+          sudo -u postgres psql -d bf_supabase_stage -At -F "|" -c "SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM public.%I', table_name), false, true, '')))[1]::text::bigint FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name;"
+          REMOTE
+          rm -f supabase-public-stage.dump
