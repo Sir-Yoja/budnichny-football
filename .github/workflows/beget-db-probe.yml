@@ -1,0 +1,43 @@
+name: Beget database migration probe
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/beget-db-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect Beget database and migration prerequisites
+        env:
+          BEGET_SSH_KEY_B64: ${{ secrets.BEGET_SSH_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$BEGET_SSH_KEY_B64"
+          install -m 700 -d ~/.ssh
+          printf '%s' "$BEGET_SSH_KEY_B64" | base64 --decode > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H 159.194.225.204 >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes root@159.194.225.204 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /var/www/budnichny-football
+          echo "TARGET_TABLE_COUNTS_BEGIN"
+          sudo -u postgres psql -d budnichny_football -At -F "|" -c "SELECT t.table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM public.%I', t.table_name), false, true, '')))[1]::text::bigint FROM information_schema.tables t WHERE t.table_schema='public' AND t.table_type='BASE TABLE' ORDER BY t.table_name;"
+          echo "TARGET_TABLE_COUNTS_END"
+          echo "SOURCE_ENV_KEYS_BEGIN"
+          if [ -f server/.env ]; then
+            grep -E '^[A-Za-z_][A-Za-z0-9_]*=' server/.env | cut -d= -f1 | sort -u | grep -E 'SUPABASE|DATABASE|DB_' || true
+          else
+            echo "server/.env=MISSING"
+          fi
+          echo "SOURCE_ENV_KEYS_END"
+          echo "BACKUP_CANDIDATES_BEGIN"
+          find /var/www /root /tmp -maxdepth 4 -type f \( -iname '*.dump' -o -iname '*.backup' -o -iname '*.sql' \) -printf '%p %s bytes\n' 2>/dev/null | head -n 50 || true
+          echo "BACKUP_CANDIDATES_END"
+          REMOTE
