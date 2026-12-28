@@ -1360,3 +1360,42 @@ body,button,input,select,textarea{font-family:'Manrope',Arial,sans-serif}
   .invitation-builder-result{align-items:stretch;flex-direction:column}
   .invitation-builder-copy{width:100%}
 }
+
+.account-admin-session-notice{
+  margin:20px 24px;
+  padding:22px;
+  border:1px solid rgba(207,184,66,.26);
+  border-radius:14px;
+  background:linear-gradient(145deg,rgba(207,184,66,.075),rgba(7,22,32,.92));
+}
+.account-admin-session-kicker{
+  color:#d5bf54;
+  font-size:10px;
+  font-weight:900;
+  letter-spacing:.1em;
+}
+.account-admin-session-notice h3{
+  margin:9px 0;
+  color:#f0f4f6;
+  font-size:18px;
+}
+.account-admin-session-notice p{
+  margin:8px 0;
+  max-width:760px;
+  color:#aabdc6;
+  font-size:12px;
+  line-height:1.65;
+}
+.account-admin-session-exit{
+  min-height:42px;
+  margin-top:12px;
+  padding:0 16px;
+  border:1px solid rgba(207,184,66,.5);
+  border-radius:9px;
+  background:linear-gradient(135deg,#ddca5d,#b89d34);
+  color:#16232a;
+  font:800 12px 'Manrope',Arial,sans-serif;
+  cursor:pointer;
+}
+.account-admin-session-exit:hover{filter:brightness(1.06)}
+@media(max-width:640px){.account-admin-session-notice{margin:16px;padding:18px}}
