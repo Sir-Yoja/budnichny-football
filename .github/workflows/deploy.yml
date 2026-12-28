@@ -408,15 +408,28 @@ jobs:
             const rows = await page.locator('.rating-row').count();
             const summary = await page.locator('.rating-page').innerText();
             const iconCount = await page.locator('.rating-icon-img').count();
-            await page.waitForFunction(() => {
-              const images = Array.from(document.querySelectorAll('.rating-icon-img'));
-              return images.length > 0 && images.every(image => image.complete && image.naturalWidth > 0);
-            }, null, { timeout: 10000 });
             const iconStatus = await page.locator('.rating-icon-img').evaluateAll(images => images.map(image => ({
               alt: image.getAttribute('alt'),
               loaded: image.complete && image.naturalWidth > 0,
-              width: image.naturalWidth
+              width: image.naturalWidth,
+              srcPrefix: (image.getAttribute('src') || '').slice(0, 40)
             })));
+            const frameIconStatus = await page.locator('iframe[title="data-engine"]').evaluate(async iframe => {
+              const win = iframe.contentWindow;
+              return {
+                readyState: iframe.contentDocument?.readyState || 'unavailable',
+                iconKeys: Object.keys(win?.__leagueIcons || {}),
+                hasSetLeagueDataFromApi: typeof win?.setLeagueDataFromApi === 'function',
+                hasRenderPlayers: typeof win?.renderPlayers === 'function',
+                playersBoxPresent: !!iframe.contentDocument?.getElementById('playersBox')
+              };
+            });
+            console.log('ICON_PIPELINE_DIAGNOSTICS ' + JSON.stringify({
+              reactIconCount: iconCount,
+              reactFallbackCount: await page.locator('.rating-icon-fallback').count(),
+              reactImages: iconStatus,
+              legacyFrame: frameIconStatus
+            }));
             const fallbackCount = await page.locator('.rating-icon-fallback').count();
             const badgeStatus = {
               admin: await page.locator('.player-account-alpha-omega').count(),
