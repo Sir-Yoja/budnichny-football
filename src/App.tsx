@@ -9,6 +9,7 @@ type AdminSection = 'overview' | 'players' | 'days' | 'accounts' | 'moderation';
 
 type Engine = Window & {
   players?: any[]; days?: any[]; teams?: any[]; games?: any[]; dayPlayers?: any[];
+  setLeagueDataFromApi?:(data:any)=>void;
   sb?: any; loadPlayers?: () => Promise<any>; loadDays?: () => Promise<any>;
   openDay?: (id:number)=>Promise<any>; openEditDay?: (id:number)=>Promise<any>; openPlayer?: (id:number)=>void;
   go?: (id:string)=>void; closeModal?: ()=>void; uploadGameDayImage?: (dayId:number,file:File,oldPath?:string|null)=>Promise<any>; removeGameDayImage?: (path:string)=>Promise<any>;
@@ -150,6 +151,8 @@ export default function App(){
       const response=await fetch('/api/league',{credentials:'same-origin',cache:'no-store'});
       if(response.ok)apiLeague=await response.json();
     }catch(error){console.warn('API лиги временно недоступен, используем резервный источник:',error);}
+    // Keep the legacy iframe engine in sync with the Beget API data.
+    if(apiLeague)w.setLeagueDataFromApi?.(apiLeague);
     if(!apiLeague){
       try{ await Promise.all([w.loadPlayers?.(),w.loadDays?.()]); }
       catch(e){ console.error(e); }
