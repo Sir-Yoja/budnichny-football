@@ -1061,7 +1061,7 @@ function AccountRequestsAdmin({engine,players,onRefresh}:{engine:any;players:any
  const createInvite=async()=>{
   setInviteBusy(true);setInviteError('');setMessage('');setInvite('');
   try{
-   const result=await apiPost('/api/admin/invitations',{max_uses:Number(maxUses),ttl_days:Number(ttl)});
+   const result=await apiPost('/api/admin/account-invitations',{max_uses:Number(maxUses),ttl_days:Number(ttl)});
    if(!result?.token)throw new Error('Сервер не вернул код приглашения.');
    setInvite(result.token);
    try{await writeAdminHistory('accounts','invitation_created','Создан код приглашения: '+maxUses+' использований, срок '+ttl+' дн.','Приглашение',{max_uses:Number(maxUses),ttl_days:Number(ttl)});}
@@ -1091,15 +1091,39 @@ function AccountRequestsAdmin({engine,players,onRefresh}:{engine:any;players:any
  return <div className="account-links-page">
   <div className="admin-header account-links-header"><div><div className="eyebrow">АККАУНТЫ</div><h1>Приглашения и привязки</h1><p>Управление приглашениями и подтверждение связи аккаунтов игроков.</p></div><div className="account-links-pending"><strong>{rows.length}</strong><span>Ожидают проверки</span></div></div>
   <AdminUsersDirectory engine={engine}/>
-  <section className="account-links-create">
-   <div className="account-links-section-head"><div><span className="account-links-step">01 · ПРИГЛАШЕНИЕ</span><h2>Создать код доступа</h2><p>Настрой количество активаций и срок действия кода.</p></div><span className="account-links-icon">＋</span></div>
-   <div className="account-links-fields">
-    <label><span>Количество использований</span><select value={maxUses} onChange={event=>setMaxUses(event.target.value)}>{[1,2,3,5,10].map(value=><option key={value} value={value}>{value} {value===1?'раз':'раза'}</option>)}</select><small>Сколько аккаунтов смогут активировать код</small></label>
-    <label><span>Срок действия</span><select value={ttl} onChange={event=>setTtl(event.target.value)}><option value="1">1 день</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select><small>После этого срока код перестанет работать</small></label>
+  <section className="invitation-builder" aria-labelledby="invitation-builder-title">
+   <div className="invitation-builder-heading">
+    <div><span className="account-links-step">01 · ПРИГЛАШЕНИЕ</span><h2 id="invitation-builder-title">Создать код доступа</h2><p>Выбери число активаций и срок действия. Код появится сразу после создания.</p></div>
+    <span className="invitation-builder-mark" aria-hidden="true"><Plus size={19}/></span>
    </div>
-   <button className="account-links-create-btn" type="button" onClick={()=>void createInvite()} disabled={inviteBusy}>{inviteBusy?'Создаём…':'Создать приглашение'}</button>
-   {invite&&<div className="account-links-code"><div><span>НОВЫЙ КОД ПРИГЛАШЕНИЯ</span><code>{invite}</code></div><button onClick={()=>void copyInvite()} type="button">Копировать код</button></div>}
-   {message&&<p className="account-links-message">{message}</p>}{inviteError&&<p className="error account-links-error">{inviteError}</p>}
+   <div className="invitation-builder-controls">
+    <label className="invitation-builder-field">
+     <span>Количество использований</span>
+     <select value={maxUses} onChange={event=>setMaxUses(event.target.value)} disabled={inviteBusy}>
+      {[1,2,3,5,10].map(value=><option key={value} value={value}>{value} {value===1?'раз':'раза'}</option>)}
+     </select>
+     <small>Сколько аккаунтов смогут применить один код</small>
+    </label>
+    <label className="invitation-builder-field">
+     <span>Срок действия</span>
+     <select value={ttl} onChange={event=>setTtl(event.target.value)} disabled={inviteBusy}>
+      <option value="1">1 день</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option>
+     </select>
+     <small>После этой даты код станет недействительным</small>
+    </label>
+   </div>
+   <div className="invitation-builder-action">
+    <button className="invitation-builder-submit" type="button" onClick={()=>void createInvite()} disabled={inviteBusy}>
+     {inviteBusy?<><span className="invitation-builder-spinner" aria-hidden="true"/>Создаём код…</>:'Создать приглашение'}
+    </button>
+    <span className="invitation-builder-hint">Код хранится в базе Beget в защищённом виде</span>
+   </div>
+   {invite&&<div className="invitation-builder-result">
+    <div className="invitation-builder-result-copy"><span>НОВЫЙ КОД ДОСТУПА</span><code>{invite}</code></div>
+    <button className="invitation-builder-copy" type="button" onClick={()=>void copyInvite()}>Копировать код</button>
+   </div>}
+   {message&&<p className="invitation-builder-success" role="status">{message}</p>}
+   {inviteError&&<p className="invitation-builder-error" role="alert">{inviteError}</p>}
   </section>
   <section className="account-links-requests">
    <div className="account-links-section-head"><div><span className="account-links-step">02 · МОДЕРАЦИЯ</span><h2>Заявки на привязку</h2><p>Проверь игрока и подтверди связь с его аккаунтом.</p></div><button className="account-links-refresh" type="button" onClick={()=>void loadRequests()} disabled={requestBusy}>{requestBusy?'Обновляем…':'Обновить'}</button></div>
