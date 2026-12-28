@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { STAT_ICONS } from './icons';
 import { CalendarDays, ChevronRight, CircleUserRound, LayoutDashboard, LogIn, LogOut, Menu, Pencil, Plus, Shield, Trophy, Users, X, Trash2, RefreshCw, Zap, Mail, Send, Image as ImageIcon } from 'lucide-react';
 import activeWizardImage from './assets/wizard-approved.webp';
 import normalWizardImage from './assets/wizard-approved.webp';
@@ -175,7 +176,7 @@ export default function App(){
   const [editDayId,setEditDayId]=useState<number|null>(null);
   const [menu,setMenu]=useState(false);
   const [legacyBackground,setLegacyBackground]=useState<string>('');
-  const [icons,setIcons]=useState<Record<string,string>>({});
+  const [icons,setIcons]=useState<Record<string,string>>(STAT_ICONS);
   const [ratingSort,setRatingSort]=useState('rating');
   const [quickEntryOpen,setQuickEntryOpen]=useState(false);
   const [navHiddenOnScroll,setNavHiddenOnScroll]=useState(false);
@@ -231,7 +232,7 @@ export default function App(){
     setTeams([...(apiLeague?.teams||state?.teams||w?.teams||[])]);
     setGames([...(apiLeague?.games||state?.games||w?.games||[])]);
     setDayPlayers([...(apiLeague?.game_day_players||state?.dayPlayers||w?.dayPlayers||[])]);
-    setIcons({...((w?.__leagueIcons||{}) as Record<string,string>)});
+    setIcons({...STAT_ICONS,...((w?.__leagueIcons||{}) as Record<string,string>)});
     // Core league data is ready; secondary account/effect requests must not block the public page.
     setReady(true);
     let loadedBadges:any[]=[];
