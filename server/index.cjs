@@ -869,8 +869,33 @@ app.post('/api/admin/game-days', requireAuth, requireAdmin, async (req, res) => 
     `, [game_date, game_time || null, place || null, notes || null]);
     res.status(201).json(result.rows[0]);
   } catch (error) {
-    console.error('Game day creation failed:', error.message);
-    res.status(500).json({ error: 'game_day_creation_failed' });
+    const diagnostic = {
+      code: error?.code || null,
+      message: error?.message || 'unknown_database_error',
+      detail: error?.detail || null,
+      constraint: error?.constraint || null,
+      table: error?.table || null,
+      column: error?.column || null
+    };
+    console.error('Game day creation failed:', JSON.stringify(diagnostic));
+
+    if (error?.code === '23505') {
+      return res.status(409).json({
+        error: 'game_day_already_exists',
+        message: 'На эту дату игровой день уже существует. Открой существующую запись или выбери другую дату.'
+      });
+    }
+    if (error?.code === '42501') {
+      return res.status(500).json({
+        error: 'game_day_database_permission_denied',
+        message: 'У серверной роли Beget пока нет нужных прав на создание игрового дня.'
+      });
+    }
+    const code = error?.code ? String(error.code) : 'unknown';
+    res.status(500).json({
+      error: 'game_day_creation_failed',
+      message: 'Не удалось сохранить игровой день (код ' + code + ').'
+    });
   }
 });
 
