@@ -1341,7 +1341,7 @@ async function loadDays(){try{
   const refreshed=await sb.from('game_day_players').select('*');if(refreshed.error)throw refreshed.error;
   dayPlayers=refreshed.data||[];
   window.getLeagueState=()=>({players,days,teams,games,dayPlayers});
-  renderDays();renderPlayers();renderRating();
+  renderDays();renderPlayers();if(document.getElementById('ratingBox'))renderRating();
 }catch(e){showError(e)}}
 function dayName(date){return new Date(date+'T12:00:00').toLocaleDateString('ru-RU',{weekday:'long'}).replace(/^./,x=>x.toUpperCase())}
 function fmtDate(date){return new Date(date+'T12:00:00').toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'})}
