@@ -1100,7 +1100,7 @@ function AccountRequestsAdmin({engine,players,onRefresh}:{engine:any;players:any
     <label className="invitation-builder-field">
      <span>Количество использований</span>
      <select value={maxUses} onChange={event=>setMaxUses(event.target.value)} disabled={inviteBusy}>
-      {[1,2,3,5,10].map(value=><option key={value} value={value}>{value} {value===1?'раз':'раза'}</option>)}
+      {[1,2,3,5,10].map(value=><option key={value} value={value}>{value} {value===1?'раз':value<5?'раза':'раз'}</option>)}
      </select>
      <small>Сколько аккаунтов смогут применить один код</small>
     </label>
