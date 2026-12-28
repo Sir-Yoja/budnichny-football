@@ -52,6 +52,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS player_link_requests_one_pending_per_player
 CREATE UNIQUE INDEX IF NOT EXISTS player_link_requests_one_pending_per_user
   ON public.player_link_requests(user_id) WHERE status='pending';
 
+-- Beget's trusted API enforces authentication and authorization in Express.
+-- Supabase RLS policies target Supabase roles and would otherwise reject bf_app.
+ALTER TABLE public.user_profiles DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.invitation_tokens DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.player_link_requests DISABLE ROW LEVEL SECURITY;
+
 -- The API connects as bf_app; migrations run as postgres.
 -- Explicitly grant row operations and identity-sequence access.
 GRANT SELECT, INSERT, UPDATE, DELETE
