@@ -297,3 +297,18 @@ jobs:
             sudo -u postgres psql -d budnichny_football -Atc "SELECT count(*) FILTER (WHERE is_active), count(*) FROM public.admin_users;"
           '
           
+
+  verify-public:
+    needs: [deploy-beget, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the public Beget site and statistics API from outside the VPS
+        run: |
+          set -euo pipefail
+          echo "Checking public homepage over HTTPS..."
+          curl --fail --show-error --location --retry 5 --retry-all-errors --retry-delay 4 --connect-timeout 10 https://tvoi-bf.ru/ -o /tmp/bf-public-home.html
+          grep -q '<div id="root"' /tmp/bf-public-home.html
+          echo "PUBLIC_HOMEPAGE_OK"
+          echo "Checking public league API over HTTPS..."
+          curl --fail --show-error --location --retry 5 --retry-all-errors --retry-delay 4 --connect-timeout 10 https://tvoi-bf.ru/api/league -o /tmp/bf-public-league.json
+          node -e "const fs=require('node:fs');const data=JSON.parse(fs.readFileSync('/tmp/bf-public-league.json','utf8'));const rows=Array.isArray(data.game_day_players)?data.game_day_players:[];const fields=['goals','assists','conceded','saves'];if(!rows.length)throw new Error('Public API returned no daily stats');const missing=fields.filter(f=>rows.some(r=>!(f in r)));if(missing.length)throw new Error('Public API missing fields: '+missing.join(','));const totals=Object.fromEntries(fields.map(f=>[f,rows.reduce((s,r)=>s+Number(r[f]||0),0)]));console.log('PUBLIC_LEAGUE_STATS_OK '+JSON.stringify({players:(data.players||[]).length,game_days:(data.game_days||[]).length,games:(data.games||[]).length,game_day_players:rows.length,totals}));"
