@@ -312,3 +312,55 @@ jobs:
           echo "Checking public league API over HTTPS..."
           curl --fail --show-error --location --retry 5 --retry-all-errors --retry-delay 4 --connect-timeout 10 https://tvoi-bf.ru/api/league -o /tmp/bf-public-league.json
           node -e "const fs=require('node:fs');const data=JSON.parse(fs.readFileSync('/tmp/bf-public-league.json','utf8'));const rows=Array.isArray(data.game_day_players)?data.game_day_players:[];const fields=['goals','assists','conceded','saves'];if(!rows.length)throw new Error('Public API returned no daily stats');const missing=fields.filter(f=>rows.some(r=>!(f in r)));if(missing.length)throw new Error('Public API missing fields: '+missing.join(','));const totals=Object.fromEntries(fields.map(f=>[f,rows.reduce((s,r)=>s+Number(r[f]||0),0)]));console.log('PUBLIC_LEAGUE_STATS_OK '+JSON.stringify({players:(data.players||[]).length,game_days:(data.game_days||[]).length,games:(data.games||[]).length,game_day_players:rows.length,totals}));"
+
+  diagnose-beget-network:
+    needs: [deploy-beget, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect Nginx listeners, domain DNS, certificates and firewall on Beget
+        env:
+          BEGET_SSH_KEY_B64: ${{ secrets.BEGET_SSH_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s' "$BEGET_SSH_KEY_B64" | base64 --decode > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H 159.194.225.204 >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes root@159.194.225.204 'bash -s' <<'REMOTE'
+          set +e
+          echo "=== DNS FROM VPS ==="
+          getent ahostsv4 tvoi-bf.ru
+          getent ahostsv4 www.tvoi-bf.ru
+          echo "=== LISTENING TCP PORTS ==="
+          ss -lntp | grep -E ':(80|443)([[:space:]]|$)' || true
+          echo "=== NGINX VHOSTS AND LISTEN DIRECTIVES ==="
+          nginx -T 2>&1 | grep -nE 'listen[[:space:]]|server_name|ssl_certificate' | tail -n 100
+          echo "=== CERTIFICATE FILES ==="
+          ls -la /etc/letsencrypt/live/ 2>&1 || true
+          ls -la /etc/letsencrypt/live/tvoi-bf.ru/ 2>&1 || true
+          echo "=== FIREWALL STATUS ==="
+          ufw status verbose 2>&1 || true
+          echo "=== LOCAL HTTP AND HTTPS TEST ==="
+          curl -sS -o /tmp/bf-local-http.txt -w 'HTTP localhost: %{http_code}\n' -H 'Host: tvoi-bf.ru' http://127.0.0.1/ || true
+          curl -k -sS -o /tmp/bf-local-https.txt -w 'HTTPS localhost: %{http_code}\n' --connect-timeout 5 -H 'Host: tvoi-bf.ru' https://127.0.0.1/ || true
+          REMOTE
+
+  diagnose-public-ports:
+    needs: [deploy-beget, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare public HTTP and HTTPS access
+        run: |
+          set +e
+          echo "=== PUBLIC DNS ==="
+          getent ahostsv4 tvoi-bf.ru
+          getent ahostsv4 www.tvoi-bf.ru
+          for url in http://tvoi-bf.ru/ https://tvoi-bf.ru/ http://tvoi-bf.ru/api/league https://tvoi-bf.ru/api/league; do
+            echo "=== $url ==="
+            code="$(curl -k -sS --connect-timeout 8 --max-time 15 -o /tmp/bf-public-response.txt -w '%{http_code}' "$url" 2>/tmp/bf-public-error.txt)"
+            result=$?
+            echo "curl_exit=$result http_code=$code"
+            cat /tmp/bf-public-error.txt
+            head -c 500 /tmp/bf-public-response.txt 2>/dev/null
+            echo
+          done
