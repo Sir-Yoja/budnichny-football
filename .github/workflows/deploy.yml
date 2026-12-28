@@ -221,6 +221,10 @@ jobs:
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261228_account_invitation_admin_actor.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261228_account_tools.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261229_admin_owner_player_link.sql
+            owner_link_count="$(sudo -u postgres psql -d budnichny_football -Atc "SELECT count(*) FROM public.admin_users au JOIN public.user_profiles up ON up.user_id=au.linked_auth_user_id WHERE au.is_active=true AND up.linked_player_id=7;")"
+            echo "Owner admin-player account link count: $owner_link_count"
+            test "$owner_link_count" = "1" || (echo "Expected exactly one owner admin-player account link." && exit 1)
+            sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE bf_app; SELECT count(*) FROM public.admin_users au JOIN public.user_profiles up ON up.user_id=au.linked_auth_user_id WHERE au.is_active=true AND up.linked_player_id=7; ROLLBACK;"
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261228_account_invitation_codes_v2.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE bf_app; INSERT INTO public.account_invitation_codes(token_hash,created_by,max_uses,expires_at) VALUES (md5(clock_timestamp()::text)||md5(random()::text),gen_random_uuid(),1,NOW()+make_interval(days => 1)); ROLLBACK;"
             sudo -u postgres psql -d budnichny_football -P pager=off -c "SELECT p.id, p.name, count(DISTINCT up.user_id) AS linked_account_count, COALESCE(bool_or(lower(u.email)=lower(au.email)),false) AS linked_email_matches_admin, count(DISTINCT au.id) FILTER (WHERE au.is_active) AS active_admin_accounts FROM public.players p LEFT JOIN public.user_profiles up ON up.linked_player_id=p.id LEFT JOIN auth.users u ON u.id=up.user_id LEFT JOIN public.admin_users au ON au.is_active WHERE p.id=7 GROUP BY p.id,p.name;"
