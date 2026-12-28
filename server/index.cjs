@@ -1623,7 +1623,8 @@ app.get('/api/account', requireAuth, async (req, res) => {
       LIMIT 1
     `, [getAccountUserId(req)]);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ user: req.auth, profile: result.rows[0] || null });
+    const { player_account_user_id, ...safeUser } = req.auth;
+    res.json({ user: safeUser, profile: result.rows[0] || null });
   } catch (error) {
     console.error('Account loading failed:', error.message);
     res.status(500).json({ error: 'account_loading_failed' });
