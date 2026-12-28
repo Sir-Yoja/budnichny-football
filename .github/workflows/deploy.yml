@@ -227,10 +227,9 @@ jobs:
             sudo -u postgres psql -d budnichny_football -P pager=off -c "SELECT id,game_date,game_time,place FROM public.game_days WHERE game_date=make_date(2026,12,21);"
             owner_link_count="$(sudo -u postgres psql -d budnichny_football -Atc "SELECT count(*) FROM public.admin_users au JOIN public.user_profiles up ON up.user_id=au.linked_auth_user_id WHERE au.is_active=true AND up.linked_player_id=7;")"
             linked_profile_count="$(sudo -u postgres psql -d budnichny_football -Atc "SELECT count(*) FROM public.user_profiles WHERE linked_player_id IS NOT NULL;")"
-            pending_link_count="$(sudo -u postgres psql -d budnichny_football -Atc "SELECT count(*) FROM public.player_link_requests WHERE status='pending';")"
             echo "Owner admin-player link count: $owner_link_count"
             echo "Remaining linked player profiles: $linked_profile_count"
-            echo "Remaining pending link requests: $pending_link_count"
+            echo "Pending link requests archived by the one-time reset migration."
             test "$owner_link_count" -le 1 || (echo "More than one active admin is linked to player card 7." && exit 1)
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE bf_app; SELECT count(*) FROM public.admin_users au JOIN public.user_profiles up ON up.user_id=au.linked_auth_user_id WHERE au.is_active=true AND up.linked_player_id=7; ROLLBACK;"
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261228_account_invitation_codes_v2.sql
