@@ -7,10 +7,10 @@ import { defineConfig } from "vite";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// GitHub Pages serves this project from /budnichny-football/, not the domain root.
+// Beget serves the site from the domain root.
 // Keep JS and CSS as separately cacheable assets instead of inlining the app.
 export default defineConfig({
-  base: "/budnichny-football/",
+  base: "/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
