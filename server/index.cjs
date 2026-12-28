@@ -86,9 +86,18 @@ async function loadSessionUser(token, adminToken = null) {
     const adminHash = hashToken(adminToken);
     const admin = await db.query(`
       SELECT u.id AS user_id,u.email,s.id::text AS session_id,'admin'::text AS role,
-             NULL::integer AS linked_player_id,ARRAY[]::text[] AS providers
-      FROM public.admin_sessions s JOIN public.admin_users u ON u.id=s.admin_user_id
+             u.linked_auth_user_id AS player_account_user_id,
+             up.role AS player_role,up.linked_player_id,
+             COALESCE(
+               array_agg(DISTINCT i.provider) FILTER (WHERE i.provider IS NOT NULL),
+               ARRAY[]::text[]
+             ) AS providers
+      FROM public.admin_sessions s
+      JOIN public.admin_users u ON u.id=s.admin_user_id
+      LEFT JOIN public.user_profiles up ON up.user_id=u.linked_auth_user_id
+      LEFT JOIN auth.identities i ON i.user_id=u.linked_auth_user_id
       WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>NOW() AND u.is_active=true
+      GROUP BY u.id,u.email,s.id,u.linked_auth_user_id,up.role,up.linked_player_id
       LIMIT 1
     `,[adminHash]);
     if (admin.rows.length) {
@@ -128,6 +137,10 @@ async function loadSessionUser(token, adminToken = null) {
   return result.rows[0];
 }
 
+
+function getAccountUserId(req) {
+  return req.auth?.player_account_user_id || req.auth?.user_id;
+}
 
 async function requireAdmin(req, res, next) {
   try {
@@ -1608,7 +1621,7 @@ app.get('/api/account', requireAuth, async (req, res) => {
       FROM public.user_profiles
       WHERE user_id = $1
       LIMIT 1
-    `, [req.auth.user_id]);
+    `, [getAccountUserId(req)]);
     res.setHeader('Cache-Control', 'no-store');
     res.json({ user: req.auth, profile: result.rows[0] || null });
   } catch (error) {
@@ -1634,9 +1647,10 @@ app.post('/api/account/link-requests', requireAuth, async (req, res) => {
   try {
     await client.query('BEGIN');
 
+    const accountUserId = getAccountUserId(req);
     const profile = await client.query(
       'SELECT linked_player_id FROM public.user_profiles WHERE user_id = $1 FOR UPDATE',
-      [req.auth.user_id]
+      [accountUserId]
     );
     if (profile.rows[0]?.linked_player_id != null) {
       await client.query('ROLLBACK');
@@ -1689,7 +1703,7 @@ app.post('/api/account/link-requests', requireAuth, async (req, res) => {
       SELECT 1 FROM public.player_link_requests
       WHERE status = 'pending' AND (user_id = $1 OR player_id = $2)
       LIMIT 1
-    `, [req.auth.user_id, playerId]);
+    `, [accountUserId, playerId]);
     if (pending.rows.length) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'request_already_pending' });
@@ -1710,7 +1724,7 @@ app.post('/api/account/link-requests', requireAuth, async (req, res) => {
       INSERT INTO public.player_link_requests(user_id, player_id, status, note)
       VALUES($1, $2, 'pending', $3)
       RETURNING id, player_id, status, note, created_at
-    `, [req.auth.user_id, playerId, note]);
+    `, [accountUserId, playerId, note]);
 
     await client.query('COMMIT');
     res.status(201).json(created.rows[0]);
@@ -1735,7 +1749,7 @@ app.get('/api/account/stats', requireAuth, async (req, res) => {
       WHERE submitted_by = $1
       ORDER BY created_at DESC
       LIMIT 30
-    `, [req.auth.user_id]);
+    `, [getAccountUserId(req)]);
     res.setHeader('Cache-Control', 'no-store');
     res.json(result.rows);
   } catch (error) {
@@ -1761,7 +1775,10 @@ app.post('/api/account/stats', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'invalid_stat_payload' });
   }
 
-  if (req.auth.role !== 'participant' ||
+  const accountUserId = getAccountUserId(req);
+  const canSubmitAsPlayer = req.auth.role === 'participant' ||
+    (req.auth.role === 'admin' && Boolean(req.auth.player_account_user_id));
+  if (!canSubmitAsPlayer ||
       String(req.auth.linked_player_id) !== String(p.player_id)) {
     return res.status(403).json({ error: 'participant_link_required' });
   }
@@ -1798,7 +1815,7 @@ app.post('/api/account/stats', requireAuth, async (req, res) => {
     `, [p.game_id, p.player_id]);
     if (existing.rows.length) {
       const old = existing.rows[0];
-      if (String(old.submitted_by) !== String(req.auth.user_id) || old.status !== 'needs_correction') {
+      if (String(old.submitted_by) !== String(accountUserId) || old.status !== 'needs_correction') {
         await client.query('ROLLBACK');
         return res.status(409).json({ error: 'submission_already_exists' });
       }
@@ -1815,7 +1832,7 @@ app.post('/api/account/stats', requireAuth, async (req, res) => {
       RETURNING id, game_id, game_day_id, player_id, team_id, status, created_at
     `, [p.game_id,p.game_day_id,p.player_id,p.team_id,p.goals,p.assists,p.own_goals,
          p.saves,p.conceded,p.goalkeeper,p.reported_score_a,p.reported_score_b,
-         p.player_comment || null,req.auth.user_id]);
+         p.player_comment || null,accountUserId]);
 
     await client.query('COMMIT');
     res.status(201).json(inserted.rows[0]);
@@ -1840,6 +1857,9 @@ app.patch('/api/account/stats/:id', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'invalid_stat_payload' });
   }
 
+  const accountUserId = getAccountUserId(req);
+  const canSubmitAsPlayer = req.auth.role === 'participant' ||
+    (req.auth.role === 'admin' && Boolean(req.auth.player_account_user_id));
   const client = await db.connect();
   try {
     await client.query('BEGIN');
@@ -1848,13 +1868,13 @@ app.patch('/api/account/stats/:id', requireAuth, async (req, res) => {
       [statId]
     );
     const old = oldResult.rows[0];
-    if (!old || String(old.submitted_by) !== String(req.auth.user_id) ||
+    if (!old || String(old.submitted_by) !== String(accountUserId) ||
         old.status !== 'needs_correction') {
       await client.query('ROLLBACK');
       return res.status(403).json({ error: 'stat_not_eligible_for_resubmission' });
     }
     if (String(old.game_id) !== String(p.game_id) ||
-        req.auth.role !== 'participant' ||
+        !canSubmitAsPlayer ||
         String(req.auth.linked_player_id) !== String(old.player_id)) {
       await client.query('ROLLBACK');
       return res.status(403).json({ error: 'stat_resubmission_not_allowed' });
@@ -1891,7 +1911,7 @@ app.get('/api/account/link-requests', requireAuth, async (req, res) => {
       WHERE user_id = $1
       ORDER BY created_at DESC
       LIMIT 50
-    `, [req.auth.user_id]);
+    `, [getAccountUserId(req)]);
     res.setHeader('Cache-Control', 'no-store');
     res.json(result.rows);
   } catch (error) {
