@@ -52,4 +52,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS player_link_requests_one_pending_per_player
 CREATE UNIQUE INDEX IF NOT EXISTS player_link_requests_one_pending_per_user
   ON public.player_link_requests(user_id) WHERE status='pending';
 
+-- The API connects as bf_app; migrations run as postgres.
+-- Explicitly grant row operations and identity-sequence access.
+GRANT SELECT, INSERT, UPDATE, DELETE
+  ON public.user_profiles, public.invitation_tokens, public.player_link_requests
+  TO bf_app;
+
+GRANT USAGE, SELECT
+  ON SEQUENCE public.invitation_tokens_id_seq, public.player_link_requests_id_seq
+  TO bf_app;
+
 COMMIT;
