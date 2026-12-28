@@ -352,3 +352,76 @@ jobs:
           curl --fail --show-error --location --retry 5 --retry-all-errors --retry-delay 4 --connect-timeout 10 https://tvoi-bf.ru/api/league -o /tmp/bf-public-league.json
           node -e "const fs=require('node:fs');const data=JSON.parse(fs.readFileSync('/tmp/bf-public-league.json','utf8'));const rows=Array.isArray(data.game_day_players)?data.game_day_players:[];const fields=['goals','assists','conceded','saves'];if(!rows.length)throw new Error('Public API returned no daily stats');const missing=fields.filter(f=>rows.some(r=>!(f in r)));if(missing.length)throw new Error('Public API missing fields: '+missing.join(','));const totals=Object.fromEntries(fields.map(f=>[f,rows.reduce((s,r)=>s+Number(r[f]||0),0)]));console.log('PUBLIC_LEAGUE_STATS_OK '+JSON.stringify({players:(data.players||[]).length,game_days:(data.game_days||[]).length,games:(data.games||[]).length,game_day_players:rows.length,totals}));"
 
+
+
+  browser-smoke:
+    needs: [verify-public]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.58.2
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Open production site and exercise the rating page
+        run: |
+          node --input-type=module <<'NODE'
+          import { chromium } from 'playwright';
+
+          const browser = await chromium.launch({ headless: true });
+          try {
+            const page = await browser.newPage();
+            const runtimeErrors = [];
+            const failedAssets = [];
+
+            page.on('pageerror', error => runtimeErrors.push(error.stack || error.message));
+            page.on('response', response => {
+              const url = response.url();
+              if (url.startsWith('https://tvoi-bf.ru/') && response.status() >= 400) {
+                failedAssets.push({ status: response.status(), url });
+              }
+            });
+
+            const response = await page.goto('https://tvoi-bf.ru/', {
+              waitUntil: 'domcontentloaded',
+              timeout: 60000
+            });
+            if (!response || !response.ok()) {
+              throw new Error('Production homepage returned ' + (response?.status() ?? 'no response'));
+            }
+
+            await page.waitForSelector('.topbar', { timeout: 30000 });
+            await page.waitForFunction(() => {
+              const loading = document.querySelector('.loading');
+              return !loading || !loading.textContent?.includes('Загружаем данные');
+            }, { timeout: 30000 });
+
+            await page.getByRole('button', { name: 'Рейтинг', exact: true }).click();
+            await page.waitForSelector('.rating-page', { timeout: 15000 });
+            await page.waitForFunction(() => document.querySelectorAll('.rating-row').length > 0, {
+              timeout: 15000
+            });
+
+            const rows = await page.locator('.rating-row').count();
+            const summary = await page.locator('.rating-page').innerText();
+            console.log('BROWSER_RATING_PAGE_OK ' + JSON.stringify({
+              rating_rows: rows,
+              confirmed_section: summary.includes('Подтверждённый рейтинг'),
+              preliminary_section: summary.includes('Предварительный рейтинг')
+            }));
+
+            if (runtimeErrors.length) {
+              console.error('BROWSER_RUNTIME_ERRORS ' + JSON.stringify(runtimeErrors));
+              throw new Error('Production page raised JavaScript runtime errors');
+            }
+            if (failedAssets.length) {
+              console.error('BROWSER_FAILED_ASSETS ' + JSON.stringify(failedAssets));
+              throw new Error('Production page has failed asset/API requests');
+            }
+          } finally {
+            await browser.close();
+          }
+          NODE
