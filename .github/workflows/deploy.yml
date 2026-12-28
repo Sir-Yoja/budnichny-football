@@ -159,6 +159,9 @@ jobs:
           node --check server/setup-admin.cjs
           node --check server/migrate-supabase-images.cjs
 
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
       - name: Build
         run: npm run build
 
