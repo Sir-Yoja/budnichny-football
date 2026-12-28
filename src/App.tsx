@@ -1045,34 +1045,70 @@ function AdminUsersDirectory({engine}:{engine:any}){
  </section>;
 }
 function AccountRequestsAdmin({engine,players,onRefresh}:{engine:any;players:any[];onRefresh:()=>Promise<void>}){
- const [rows,setRows]=useState<any[]>([]),[maxUses,setMaxUses]=useState('1'),[ttl,setTtl]=useState('14'),[busy,setBusy]=useState(false),[invite,setInvite]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState('');
- const load=async()=>{const r=await apiRequest('/api/admin/link-requests');setRows(r||[])};
- useEffect(()=>{load().catch(e=>setError(e.message||'Ошибка загрузки'))},[engine]);
- const create=async()=>{setBusy(true);setError('');setMessage('');setInvite('');try{const r=await apiPost('/api/admin/invitations',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setInvite(r.token);await writeAdminHistory('accounts','invitation_created','Создан код приглашения: '+maxUses+' использований, срок '+ttl+' дн.','Приглашение',{max_uses:Number(maxUses),ttl_days:Number(ttl)});setMessage('Код создан. Скопируй его и отправь игроку лично.');}catch(e:any){setError(e.message||'Не удалось создать приглашение')}finally{setBusy(false)}};
- const copyInvite=async()=>{try{await navigator.clipboard.writeText(invite);setMessage('Код скопирован. Можно отправлять игроку.');setError('')}catch{setError('Не удалось скопировать код. Выдели его и скопируй вручную.')}};
- const decide=async(id:number,decision:string)=>{const note=decision==='needs_correction'?prompt('Что нужно исправить?')||'Нужно уточнить данные':null;setBusy(true);setError('');try{await apiPost('/api/admin/link-requests/'+id+'/review',{decision,note});const req=rows.find(x=>x.id===id),playerName=players.find(x=>String(x.id)===String(req?.player_id))?.name||'Игрок #'+req?.player_id,decisionLabel=decision==='approved'?'подтвердил':decision==='rejected'?'отклонил':'вернул на уточнение';await writeAdminHistory('accounts','link_request_'+decision,'Ты '+decisionLabel+' заявку на привязку аккаунта: '+playerName+'.',playerName,{request_id:id,note});await load();await onRefresh()}catch(e:any){setError(e.message||'Не удалось обработать заявку')}finally{setBusy(false)}};
+ const [rows,setRows]=useState<any[]>([]);
+ const [maxUses,setMaxUses]=useState('1'),[ttl,setTtl]=useState('14');
+ const [inviteBusy,setInviteBusy]=useState(false),[requestBusy,setRequestBusy]=useState(false);
+ const [invite,setInvite]=useState(''),[inviteError,setInviteError]=useState(''),[requestError,setRequestError]=useState(''),[message,setMessage]=useState('');
+
+ const loadRequests=async()=>{
+  setRequestBusy(true);setRequestError('');
+  try{const result=await apiRequest('/api/admin/link-requests');setRows(Array.isArray(result)?result:[]);}
+  catch(e:any){setRequestError(e?.message||'Не удалось загрузить заявки');}
+  finally{setRequestBusy(false);}
+ };
+ useEffect(()=>{void loadRequests();},[engine]);
+
+ const createInvite=async()=>{
+  setInviteBusy(true);setInviteError('');setMessage('');setInvite('');
+  try{
+   const result=await apiPost('/api/admin/invitations',{max_uses:Number(maxUses),ttl_days:Number(ttl)});
+   if(!result?.token)throw new Error('Сервер не вернул код приглашения.');
+   setInvite(result.token);
+   try{await writeAdminHistory('accounts','invitation_created','Создан код приглашения: '+maxUses+' использований, срок '+ttl+' дн.','Приглашение',{max_uses:Number(maxUses),ttl_days:Number(ttl)});}
+   catch(historyError){console.warn('Не удалось записать историю создания приглашения:',historyError);}
+   setMessage('Код создан. Скопируй его и отправь игроку лично.');
+  }catch(e:any){setInviteError(e?.message||'Не удалось создать приглашение');}
+  finally{setInviteBusy(false);}
+ };
+ const copyInvite=async()=>{
+  try{await navigator.clipboard.writeText(invite);setMessage('Код скопирован. Можно отправлять игроку.');setInviteError('');}
+  catch{setInviteError('Не удалось скопировать код. Выдели его и скопируй вручную.');}
+ };
+ const decide=async(id:number,decision:string)=>{
+  const note=decision==='needs_correction'?prompt('Что нужно исправить?')||'Нужно уточнить данные':null;
+  setRequestBusy(true);setRequestError('');
+  try{
+   await apiPost('/api/admin/link-requests/'+id+'/review',{decision,note});
+   const request=rows.find(item=>item.id===id);
+   const playerName=players.find(item=>String(item.id)===String(request?.player_id))?.name||'Игрок #'+request?.player_id;
+   const label=decision==='approved'?'подтвердил':decision==='rejected'?'отклонил':'вернул на уточнение';
+   try{await writeAdminHistory('accounts','link_request_'+decision,'Ты '+label+' заявку на привязку аккаунта: '+playerName+'.',playerName,{request_id:id,note});}
+   catch(historyError){console.warn('Не удалось записать историю модерации:',historyError);}
+   await loadRequests();await onRefresh();
+  }catch(e:any){setRequestError(e?.message||'Не удалось обработать заявку');}
+  finally{setRequestBusy(false);}
+ };
  return <div className="account-links-page">
   <div className="admin-header account-links-header"><div><div className="eyebrow">АККАУНТЫ</div><h1>Приглашения и привязки</h1><p>Управление приглашениями и подтверждение связи аккаунтов игроков.</p></div><div className="account-links-pending"><strong>{rows.length}</strong><span>Ожидают проверки</span></div></div>
   <AdminUsersDirectory engine={engine}/>
   <section className="account-links-create">
    <div className="account-links-section-head"><div><span className="account-links-step">01 · ПРИГЛАШЕНИЕ</span><h2>Создать код доступа</h2><p>Настрой количество активаций и срок действия кода.</p></div><span className="account-links-icon">＋</span></div>
    <div className="account-links-fields">
-    <label><span>Количество использований</span><select value={maxUses} onChange={e=>setMaxUses(e.target.value)}>{[1,2,3,5,10].map(v=><option key={v} value={v}>{v} {v===1?'раз':v<5?'раза':'раз'}</option>)}</select><small>Сколько аккаунтов смогут активировать код</small></label>
-    <label><span>Срок действия</span><select value={ttl} onChange={e=>setTtl(e.target.value)}><option value="1">1 день</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select><small>После этого срока код перестанет работать</small></label>
+    <label><span>Количество использований</span><select value={maxUses} onChange={event=>setMaxUses(event.target.value)}>{[1,2,3,5,10].map(value=><option key={value} value={value}>{value} {value===1?'раз':'раза'}</option>)}</select><small>Сколько аккаунтов смогут активировать код</small></label>
+    <label><span>Срок действия</span><select value={ttl} onChange={event=>setTtl(event.target.value)}><option value="1">1 день</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select><small>После этого срока код перестанет работать</small></label>
    </div>
-   <button className="account-links-create-btn" onClick={create} disabled={busy}>{busy?'Создаём…':'Создать приглашение'}</button>
-   {invite&&<div className="account-links-code"><div><span>НОВЫЙ КОД ПРИГЛАШЕНИЯ</span><code>{invite}</code></div><button onClick={copyInvite} type="button">Копировать код</button></div>}
-   {message&&<p className="account-links-message">{message}</p>}{error&&<p className="error account-links-error">{error}</p>}
+   <button className="account-links-create-btn" type="button" onClick={()=>void createInvite()} disabled={inviteBusy}>{inviteBusy?'Создаём…':'Создать приглашение'}</button>
+   {invite&&<div className="account-links-code"><div><span>НОВЫЙ КОД ПРИГЛАШЕНИЯ</span><code>{invite}</code></div><button onClick={()=>void copyInvite()} type="button">Копировать код</button></div>}
+   {message&&<p className="account-links-message">{message}</p>}{inviteError&&<p className="error account-links-error">{inviteError}</p>}
   </section>
   <section className="account-links-requests">
-   <div className="account-links-section-head"><div><span className="account-links-step">02 · МОДЕРАЦИЯ</span><h2>Заявки на привязку</h2><p>Проверь игрока и подтверди связь с его аккаунтом.</p></div><button className="account-links-refresh" onClick={()=>load().catch(e=>setError(e.message||'Ошибка загрузки'))} disabled={busy}>Обновить</button></div>
-   {rows.length?<div className="account-links-list">{rows.map(r=><article className="account-links-request" key={r.id}><div className="account-links-player"><span className="account-links-avatar">{(players.find(p=>String(p.id)===String(r.player_id))?.name||'И').slice(0,1).toUpperCase()}</span><div><strong>{players.find(p=>String(p.id)===String(r.player_id))?.name||'Игрок #'+r.player_id}</strong><small>Заявка от {formatDateTime(r.created_at)}</small></div></div><div className="account-links-user"><span>АККАУНТ TELEGRAM</span><code>{r.user_id}</code></div>{r.note&&<p className="account-links-note">{r.note}</p>}{r.review_note&&<p className="account-links-note">Комментарий: {r.review_note}</p>}<div className="account-links-actions"><button className="account-links-approve" disabled={busy} onClick={()=>decide(r.id,'approved')}>Подтвердить</button><button className="account-links-correction" disabled={busy} onClick={()=>decide(r.id,'needs_correction')}>Уточнить</button><button className="account-links-reject" disabled={busy} onClick={()=>decide(r.id,'rejected')}>Отклонить</button></div></article>)}</div>:<div className="account-links-empty"><span>✓</span><strong>Новых заявок нет</strong><p>Когда игрок отправит запрос на привязку, он появится здесь.</p></div>}
-   {error&&<p className="error account-links-error">{error}</p>}
+   <div className="account-links-section-head"><div><span className="account-links-step">02 · МОДЕРАЦИЯ</span><h2>Заявки на привязку</h2><p>Проверь игрока и подтверди связь с его аккаунтом.</p></div><button className="account-links-refresh" type="button" onClick={()=>void loadRequests()} disabled={requestBusy}>{requestBusy?'Обновляем…':'Обновить'}</button></div>
+   {rows.length?<div className="account-links-list">{rows.map(request=>{const playerName=players.find(player=>String(player.id)===String(request.player_id))?.name||request.player_name||'Игрок #'+request.player_id;return <article className="account-links-request" key={request.id}><div className="account-links-player"><span className="account-links-avatar">{playerName.slice(0,1).toUpperCase()}</span><div><strong>{playerName}</strong><small>Заявка от {formatDateTime(request.created_at)}</small></div></div><div className="account-links-user"><span>АККАУНТ TELEGRAM</span><code>{request.user_id}</code></div>{request.note&&<p className="account-links-note">{request.note}</p>}{request.review_note&&<p className="account-links-note">Комментарий: {request.review_note}</p>}<div className="account-links-actions"><button className="account-links-approve" disabled={requestBusy} onClick={()=>void decide(request.id,'approved')}>Подтвердить</button><button className="account-links-correction" disabled={requestBusy} onClick={()=>void decide(request.id,'needs_correction')}>Уточнить</button><button className="account-links-reject" disabled={requestBusy} onClick={()=>void decide(request.id,'rejected')}>Отклонить</button></div></article>})}</div>:<div className="account-links-empty"><span>✓</span><strong>{requestBusy?'Загружаем заявки…':'Новых заявок нет'}</strong><p>Когда игрок отправит запрос на привязку, он появится здесь.</p></div>}
+   {requestError&&<p className="error account-links-error">{requestError}</p>}
   </section>
   <AdminActionHistory engine={engine} section="accounts"/>
  </div>;
 }
-
 
 function MatchStatsModeration({engine,players,days,games,teams,dayPlayers,onRefresh}:{engine:any;players:any[];days:any[];games:any[];teams:any[];dayPlayers:any[];onRefresh:()=>Promise<void>}){
  const [rows,setRows]=useState<any[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
