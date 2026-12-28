@@ -17,7 +17,7 @@ const db = new Pool({
 
 const uploadRoot = process.env.UPLOAD_DIR || path.join(__dirname, '..', 'uploads');
 const SUPABASE_HOST_SUFFIX = '.supabase.co';
-const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_BYTES = 25 * 1024 * 1024;
 
 function isSupabaseStorageUrl(value) {
   try {
@@ -119,12 +119,6 @@ async function migrateColumn({ table, idColumn, urlColumn, pathColumn = null, pr
         table: 'game_days', idColumn: 'id', urlColumn: 'image_url',
         pathColumn: available.has('game_days.image_path') ? 'image_path' : null,
         prefix: 'game-day'
-      }));
-    }
-    if (available.has('players.photo_url')) {
-      results.push(await migrateColumn({
-        table: 'players', idColumn: 'id', urlColumn: 'photo_url',
-        prefix: 'player'
       }));
     }
 
