@@ -407,10 +407,31 @@ jobs:
 
             const rows = await page.locator('.rating-row').count();
             const summary = await page.locator('.rating-page').innerText();
+            const iconCount = await page.locator('.rating-icon-img').count();
+            await page.waitForFunction(() => {
+              const images = Array.from(document.querySelectorAll('.rating-icon-img'));
+              return images.length > 0 && images.every(image => image.complete && image.naturalWidth > 0);
+            }, null, { timeout: 10000 });
+            const iconStatus = await page.locator('.rating-icon-img').evaluateAll(images => images.map(image => ({
+              alt: image.getAttribute('alt'),
+              loaded: image.complete && image.naturalWidth > 0,
+              width: image.naturalWidth
+            })));
+            const fallbackCount = await page.locator('.rating-icon-fallback').count();
+            const badgeStatus = {
+              admin: await page.locator('.player-account-alpha-omega').count(),
+              authenticated: await page.locator('.player-account-telegram').count(),
+              loyalty: await page.locator('[aria-label="Баф за лояльность"]').count(),
+              debuff: await page.locator('[aria-label="Дебафф за отсутствие"]').count()
+            };
             console.log('BROWSER_RATING_PAGE_OK ' + JSON.stringify({
               rating_rows: rows,
               confirmed_section: summary.includes('Подтверждённый рейтинг'),
-              preliminary_section: summary.includes('Предварительный рейтинг')
+              preliminary_section: summary.includes('Предварительный рейтинг'),
+              rating_icon_images: iconCount,
+              rating_icon_fallbacks: fallbackCount,
+              loaded_icon_images: iconStatus.filter(icon => icon.loaded).length,
+              badge_status: badgeStatus
             }));
 
             if (runtimeErrors.length) {
