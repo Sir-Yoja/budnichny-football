@@ -624,6 +624,57 @@ app.post('/api/admin/invitations', requireAuth, requireAdmin, async (req, res) =
   }
 });
 
+// New Beget-native invitation creator. The legacy route above is retained only
+// for compatibility; the admin interface now uses this independent table.
+app.post('/api/admin/account-invitations', requireAuth, requireAdmin, async (req, res) => {
+  const maxUses = Number(req.body?.max_uses ?? 1);
+  const ttlDays = Number(req.body?.ttl_days ?? 14);
+  if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 10 ||
+      !Number.isInteger(ttlDays) || ttlDays < 1 || ttlDays > 60) {
+    return res.status(400).json({ error: 'invalid_invitation_settings' });
+  }
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const digest = hashToken(rawToken);
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(`
+      INSERT INTO public.account_invitation_codes
+        (token_hash, created_by, max_uses, expires_at)
+      VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 day'))
+      RETURNING id, expires_at
+    `, [digest, req.auth.user_id, maxUses, ttlDays]);
+    await client.query('COMMIT');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({
+      token: rawToken,
+      invitation_id: result.rows[0].id,
+      max_uses: maxUses,
+      ttl_days: ttlDays,
+      expires_at: result.rows[0].expires_at
+    });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    const diagnostic = {
+      code: error?.code || null,
+      message: error?.message || 'unknown_database_error',
+      detail: error?.detail || null,
+      constraint: error?.constraint || null,
+      table: error?.table || null,
+      column: error?.column || null
+    };
+    console.error('Beget invitation insert failed:', JSON.stringify(diagnostic));
+    const code = error?.code ? String(error.code) : 'unknown';
+    res.status(500).json({
+      error: 'invitation_creation_failed',
+      message: 'Не удалось сохранить приглашение в базе данных (код ' + code + ').'
+    });
+  } finally {
+    client.release();
+  }
+});
+
 app.post('/api/admin/link-requests/:id/review', requireAuth, requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   const decision = req.body?.decision;
@@ -1611,12 +1662,24 @@ app.post('/api/account/link-requests', requireAuth, async (req, res) => {
     }
 
     const inviteHash = hashToken(invitationToken);
-    const invite = await client.query(`
-      SELECT id FROM public.invitation_tokens
+    let invitationSource = 'native';
+    let invite = await client.query(`
+      SELECT id FROM public.account_invitation_codes
       WHERE token_hash = $1 AND revoked_at IS NULL
         AND expires_at > NOW() AND uses < max_uses
       FOR UPDATE
     `, [inviteHash]);
+
+    // Accept any still-valid codes issued before the Beget-native rebuild.
+    if (!invite.rows.length) {
+      invitationSource = 'legacy';
+      invite = await client.query(`
+        SELECT id FROM public.invitation_tokens
+        WHERE token_hash = $1 AND revoked_at IS NULL
+          AND expires_at > NOW() AND uses < max_uses
+        FOR UPDATE
+      `, [inviteHash]);
+    }
     if (!invite.rows.length) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'invitation_invalid_or_expired' });
@@ -1632,10 +1695,17 @@ app.post('/api/account/link-requests', requireAuth, async (req, res) => {
       return res.status(409).json({ error: 'request_already_pending' });
     }
 
-    await client.query(
-      'UPDATE public.invitation_tokens SET uses = uses + 1 WHERE id = $1',
-      [invite.rows[0].id]
-    );
+    if (invitationSource === 'native') {
+      await client.query(
+        'UPDATE public.account_invitation_codes SET uses = uses + 1 WHERE id = $1',
+        [invite.rows[0].id]
+      );
+    } else {
+      await client.query(
+        'UPDATE public.invitation_tokens SET uses = uses + 1 WHERE id = $1',
+        [invite.rows[0].id]
+      );
+    }
     const created = await client.query(`
       INSERT INTO public.player_link_requests(user_id, player_id, status, note)
       VALUES($1, $2, 'pending', $3)
