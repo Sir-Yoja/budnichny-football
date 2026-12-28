@@ -143,7 +143,7 @@ export default function App(){
   const refresh=useCallback(async()=>{
     const w=getEngine();
     try{
-      const bg=w.document ? getComputedStyle(w.document.body).backgroundImage : '';
+      const bg=w?.document?.body ? getComputedStyle(w.document.body).backgroundImage : '';
       if(bg && bg!=='none') setLegacyBackground(bg);
     }catch{}
     let apiLeague:any=null;
@@ -217,7 +217,7 @@ export default function App(){
         // Keep existing player-account sessions working during the staged migration.
         const current=(await w?.sb?.auth.getSession())?.data?.session||null;
         if(current){
-          await syncBegetSession(w.sb,current);
+          await syncBegetSession(w?.sb,current);
           setSession(current);
         }else setSession(null);
         setAdminVerified(false);
