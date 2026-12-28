@@ -248,7 +248,7 @@ jobs:
             systemctl reload nginx
             healthy=false
             for attempt in $(seq 1 15); do
-              if curl -fsS -H "Host: tvoi-bf.ru" http://127.0.0.1/api/health; then
+              if curl -fsS --resolve tvoi-bf.ru:443:127.0.0.1 https://tvoi-bf.ru/api/health; then
                 healthy=true
                 break
               fi
@@ -260,11 +260,11 @@ jobs:
               exit 1
             fi
             echo "Verifying homepage response on Beget..."
-            homepage="$(curl -fsS --retry 5 --retry-delay 2 -H "Host: tvoi-bf.ru" http://127.0.0.1/)"
+            homepage="$(curl -fsS --retry 5 --retry-delay 2 --resolve tvoi-bf.ru:443:127.0.0.1 https://tvoi-bf.ru/)"
             printf "%s" "$homepage" | grep -q "<div id=\"root\"" || (echo "Homepage HTML is missing the React root" && exit 1)
             echo "Homepage returned HTTP 200 and contains the React root."
             echo "Checking local POST routing for the administrator login endpoint..."
-            local_admin_status="$(curl -sS -o /tmp/bf-admin-login-local.txt -w "%{http_code}" -X POST -H "Host: tvoi-bf.ru" -H "Content-Type: application/json" --data '{}' http://127.0.0.1/api/admin-auth/login)"
+            local_admin_status="$(curl -sS --resolve tvoi-bf.ru:443:127.0.0.1 -o /tmp/bf-admin-login-local.txt -w "%{http_code}" -X POST -H "Content-Type: application/json" --data '{}' https://tvoi-bf.ru/api/admin-auth/login)"
             echo "Local POST /api/admin-auth/login HTTP: $local_admin_status"
             if [ "$local_admin_status" = "404" ] || [ "$local_admin_status" = "405" ] || [ "$local_admin_status" = "000" ]; then
               cat /tmp/bf-admin-login-local.txt
@@ -273,7 +273,7 @@ jobs:
               exit 1
             fi
             echo "Checking that Beget API returns the full league statistics..."
-            curl -fsS -H "Host: tvoi-bf.ru" http://127.0.0.1/api/league -o /tmp/bf-league.json
+            curl -fsS --resolve tvoi-bf.ru:443:127.0.0.1 https://tvoi-bf.ru/api/league -o /tmp/bf-league.json
             node -e "const fs=require(\"node:fs\"); const data=JSON.parse(fs.readFileSync(\"/tmp/bf-league.json\",\"utf8\")); const rows=Array.isArray(data.game_day_players)?data.game_day_players:[]; const fields=[\"goals\",\"assists\",\"conceded\",\"saves\"]; if(!rows.length) throw new Error(\"Beget league API returned no game_day_players records\"); const missing=fields.filter((field)=>rows.some((row)=>!(field in row))); if(missing.length) throw new Error(\"League stats are missing fields: \"+missing.join(\",\")); const totals=Object.fromEntries(fields.map((field)=>[field,rows.reduce((sum,row)=>sum+Number(row[field]||0),0)])); console.log(\"LEAGUE_STATS_API_SUMMARY \"+JSON.stringify({players:(data.players||[]).length,game_days:(data.game_days||[]).length,games:(data.games||[]).length,game_day_players:rows.length,totals}));"
             echo "Checking public POST routing for the administrator login endpoint..."
             public_admin_status="$(curl -sS --max-time 15 -o /tmp/bf-admin-login-public.txt -w "%{http_code}" -X POST -H "Content-Type: application/json" --data '{}' https://tvoi-bf.ru/api/admin-auth/login || true)"
