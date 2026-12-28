@@ -725,6 +725,49 @@ app.post('/api/admin/link-requests/:id/review', requireAuth, requireAdmin, async
         ON CONFLICT(user_id) DO UPDATE
         SET role='participant', linked_player_id=EXCLUDED.linked_player_id, updated_at=NOW()
       `, [request.user_id, request.player_id]);
+
+      // Restore account ownership of historical submissions from the pre-reset account
+      // when the same player card is approved for a replacement login.
+      const previousOwners = await client.query(`
+        SELECT backup.user_id
+        FROM public.account_player_link_reset_backup backup
+        JOIN public.account_link_reset_batches batch ON batch.id=backup.batch_id
+        WHERE batch.reset_key='20261229_global_player_account_rebind_v1'
+          AND backup.linked_player_id=$1
+      `, [request.player_id]);
+      const previousUserIds = previousOwners.rows.map(row => row.user_id);
+
+      if (previousUserIds.length) {
+        await client.query(`
+          UPDATE public.game_player_stats
+          SET submitted_by=$1
+          WHERE player_id=$2 AND submitted_by = ANY($3::uuid[])
+        `, [request.user_id, request.player_id, previousUserIds]);
+
+        await client.query(`
+          UPDATE public.game_player_stat_submissions
+          SET submitted_by=$1
+          WHERE player_id=$2 AND submitted_by = ANY($3::uuid[])
+        `, [request.user_id, request.player_id, previousUserIds]);
+      }
+
+      // Reconnect only the previously linked sole site owner to player card 7.
+      // No other administrator receives a player identity through this path.
+      if (Number(request.player_id) === 7 && previousUserIds.length) {
+        await client.query(`
+          UPDATE public.admin_users admin
+          SET linked_auth_user_id=$1, updated_at=NOW()
+          WHERE admin.is_active=true
+            AND (SELECT count(*) FROM public.admin_users WHERE is_active=true)=1
+            AND admin.id IN (
+              SELECT backup.admin_user_id
+              FROM public.account_admin_link_reset_backup backup
+              JOIN public.account_link_reset_batches batch ON batch.id=backup.batch_id
+              WHERE batch.reset_key='20261229_global_player_account_rebind_v1'
+                AND backup.linked_auth_user_id = ANY($2::uuid[])
+            )
+        `, [request.user_id, previousUserIds]);
+      }
     }
     await client.query(`
       UPDATE public.player_link_requests
