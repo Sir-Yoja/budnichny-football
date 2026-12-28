@@ -148,7 +148,30 @@ function registerAdminAuth(app, db) {
       const user=await current(req);
       if(!user) return res.json({authenticated:false,verified:false});
       const v=await db.query('SELECT 1 FROM public.admin_login_codes WHERE admin_user_id=$1 AND session_id=$2 AND verified_at>now()-interval \'14 days\' ORDER BY verified_at DESC LIMIT 1',[user.id,user.session_id]);
-      return res.json({authenticated:true,verified:v.rows.length>0,user:{id:user.id,username:user.username}});
+      const playerAccount = await db.query(`
+        SELECT linked.email AS player_email,
+               COALESCE(
+                 array_agg(DISTINCT identity.provider)
+                   FILTER (WHERE identity.provider IS NOT NULL),
+                 ARRAY[]::text[]
+               ) AS providers
+        FROM public.admin_users admin
+        LEFT JOIN auth.users linked ON linked.id=admin.linked_auth_user_id
+        LEFT JOIN auth.identities identity ON identity.user_id=linked.id
+        WHERE admin.id=$1
+        GROUP BY linked.email
+      `,[user.id]);
+      const playerIdentity = playerAccount.rows[0] || {};
+      return res.json({
+        authenticated:true,
+        verified:v.rows.length>0,
+        user:{
+          id:user.id,
+          username:playerIdentity.player_email || user.username,
+          email:user.username,
+          providers:playerIdentity.providers || []
+        }
+      });
     } catch(e) { return res.status(500).json({error:'session_check_failed'}); }
   });
   app.post('/api/admin-auth/logout', async(req,res)=>{
