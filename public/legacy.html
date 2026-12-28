@@ -1739,8 +1739,10 @@ function openPlayer(id){
 }
 let currentPlayerSort='name';$$('[data-player-sort]').forEach(b=>b.onclick=()=>{$$('[data-player-sort]').forEach(x=>x.classList.remove('active'));b.classList.add('active');currentPlayerSort=b.dataset.playerSort;renderPlayers();});
 function renderRating(){
+  const ratingBox=$('#ratingBox');
+  if(!ratingBox)return; // The current React shell may not mount the legacy rating container.
   const arr=players.map(p=>{const s=playerTotals(p);return {p,s}}).sort((a,b)=>b.s.rating-a.s.rating);
-  $('#ratingBox').innerHTML=arr.length?`<table class="stats-table"><thead><tr><th>#</th><th>Игрок</th><th>Игровые дни</th><th>${statHead('goal','Гол')}</th><th>${statHead('pass','Пас')}</th><th>${statHead('gp','Г+П')}</th><th>${statHead('saves','Сейвы')}</th><th>${statHead('conceded','Пропустил')}</th><th>${statHead('own','Автогол')}</th><th>${statHead('rating','Общий рейтинг')}</th></tr></thead><tbody>${arr.map((x,i)=>`<tr><td>${i+1}</td><td><b>${esc(x.p.name)}</b></td><td>${x.s.days}</td><td>${x.s.goals}</td><td>${x.s.assists}</td><td><b>${x.s.gp}</b></td><td>${x.s.saves}</td><td>${x.s.conceded}</td><td>${x.s.ownGoals}</td><td><b>${x.s.days?x.s.rating.toFixed(2):'—'}</b></td></tr>`).join('')}</tbody></table>`:'<div class="day-card">Статистика пока не заполнена.</div>';
+  ratingBox.innerHTML=arr.length?`<table class="stats-table"><thead><tr><th>#</th><th>Игрок</th><th>Игровые дни</th><th>${statHead('goal','Гол')}</th><th>${statHead('pass','Пас')}</th><th>${statHead('gp','Г+П')}</th><th>${statHead('saves','Сейвы')}</th><th>${statHead('conceded','Пропустил')}</th><th>${statHead('own','Автогол')}</th><th>${statHead('rating','Общий рейтинг')}</th></tr></thead><tbody>${arr.map((x,i)=>`<tr><td>${i+1}</td><td><b>${esc(x.p.name)}</b></td><td>${x.s.days}</td><td>${x.s.goals}</td><td>${x.s.assists}</td><td><b>${x.s.gp}</b></td><td>${x.s.saves}</td><td>${x.s.conceded}</td><td>${x.s.ownGoals}</td><td><b>${x.s.days?x.s.rating.toFixed(2):'—'}</b></td></tr>`).join('')}</tbody></table>`:'<div class="day-card">Статистика пока не заполнена.</div>';
 }
 
 async function deletePlayer(id){
