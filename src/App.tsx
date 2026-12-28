@@ -13,12 +13,10 @@ type Engine = Window & {
   sb?: any; loadPlayers?: () => Promise<any>; loadDays?: () => Promise<any>;
   openDay?: (id:number)=>Promise<any>; openEditDay?: (id:number)=>Promise<any>; openPlayer?: (id:number)=>void;
   go?: (id:string)=>void; closeModal?: ()=>void; uploadGameDayImage?: (dayId:number,file:File,oldPath?:string|null)=>Promise<any>; removeGameDayImage?: (path:string)=>Promise<any>;
-  playerTotals?: (p:any)=>any; playerRating?: (p:any)=>number; playerDayEntries?: (p:any)=>any[];
   hasNonZeroDayStats?:(rows:any[])=>boolean; matchStatsHaveConsistentTeams?:(rows:any[])=>boolean; dayTotalsMatchMatchStats?:(dayRows:any[],matchRows:any[])=>boolean; aggregateMatchStatRows?:(rows:any[],dayRows?:any[])=>any[]; inspectDayStatsSync?:(gameDayId:number)=>Promise<any>; isDayMatchStatsComplete?:(gameDayId:number,matchRows?:any[])=>Promise<boolean>; syncDayAggregateFromMatchStats?:(gameDayId:number,options?:any)=>Promise<any>;
   renderPlayers?: ()=>void; renderAdmin?: ()=>void;
   getLeagueState?: ()=>{players:any[];days:any[];teams:any[];games:any[];dayPlayers:any[]};
   __leagueIcons?: Record<string,string>;
-  teamResultsForDay?:(gameDayId:number,teamId:number,gameList?:any[])=>any;dayRatingForEntry?:(entry:any,gameList?:any[])=>number;
 };
 
 const apiRequest=async<T=any>(url:string,options:RequestInit={}):Promise<T>=>{
@@ -82,6 +80,74 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
  const currentStreakDays=absenceDays>=8?0:streakDays;
  return {totalDays:dates.length,streakDays:currentStreakDays,absenceDays,lastAttendanceDate,loyaltyBonus:Number((Math.floor(currentStreakDays/10)*0.05).toFixed(2)),candidateDebuff,totalDebuff};
 };
+const RATING_FORMAT_OFFSETS:Record<string,number>={'2':2.00,'3':2.15,'4':2.05};
+const GOALKEEPER_FORMAT_OFFSETS:Record<string,number>={'2':0,'3':0.2,'4':0.1};
+const RATING_RESULT_WEIGHT=1.8;
+const GOALKEEPER_RESULT_WEIGHT=1.0;
+const GOALKEEPER_SAVE_STEP=0.025;
+const GOALKEEPER_SAVE_BONUS_CAP=1.5;
+
+const uniqueEntriesByGameDay=(rows:any[])=>{
+  const byDay=new Map<string,any>();
+  for(const row of rows||[]){
+    const key=String(row.game_day_id);
+    const previous=byDay.get(key);
+    if(!previous||Number(row.id||0)>Number(previous.id||0))byDay.set(key,row);
+  }
+  return [...byDay.values()];
+};
+
+const calculateTeamResultsForDay=(gameDayId:any,teamId:any,gameList:any[]=[] )=>{
+  let wins=0,losses=0,draws=0,played=0;
+  if(teamId===null||teamId===undefined||teamId==='')return {wins,losses,draws,played};
+  (gameList||[]).filter(game=>String(game.game_day_id)===String(gameDayId)
+    &&(String(game.team_a_id)===String(teamId)||String(game.team_b_id)===String(teamId)))
+    .forEach(game=>{
+      const isTeamA=String(game.team_a_id)===String(teamId);
+      const scored=Number(isTeamA?game.score_a:game.score_b)||0;
+      const conceded=Number(isTeamA?game.score_b:game.score_a)||0;
+      played++;
+      if(scored>conceded)wins++;
+      else if(scored<conceded)losses++;
+      else draws++;
+    });
+  return {wins,losses,draws,played};
+};
+
+// Canonical 0–10 daily rating calculation, ported from the former league engine.
+// It uses Beget data directly and never falls back to the legacy iframe/Supabase.
+const calculateDailyRating=(entry:any,playerList:any[],gameList:any[],teamList:any[],dayList:any[])=>{
+  if(!entry)return 5;
+  const player=(playerList||[]).find(item=>String(item.id)===String(entry.player_id));
+  const isGoalkeeper=!!player?.is_goalkeeper;
+  const result=calculateTeamResultsForDay(entry.game_day_id,entry.team_id,gameList);
+  const day=(dayList||[]).find(item=>String(item.id)===String(entry.game_day_id));
+  const teamCount=(teamList||[]).filter(item=>String(item.game_day_id)===String(entry.game_day_id)).length;
+  const count=teamCount||Number(day?.team_count)||3;
+  const formatKey=count===2?'2':count===4?'4':'3';
+  const expectedGames=formatKey==='2'?1:formatKey==='4'?3:8;
+  const gamesPlayed=Math.max(1,result.played||expectedGames);
+  const goals=Number(entry.goals)||0;
+  const assists=Number(entry.assists)||0;
+  const ownGoals=Number(entry.own_goals)||0;
+  const saves=Math.max(0,Number(entry.saves)||0);
+  const conceded=Math.max(0,Number(entry.conceded)||0);
+  const isGoalkeeperOnPitch=isGoalkeeper&&!!entry.goalkeeper;
+  const base=isGoalkeeper?6.8:5.2;
+  const resultWeight=isGoalkeeper?GOALKEEPER_RESULT_WEIGHT:RATING_RESULT_WEIGHT;
+  const resultBonus=((result.wins-result.losses)/gamesPlayed)*resultWeight;
+  const goalkeeperBonus=isGoalkeeperOnPitch
+    ?Math.min(GOALKEEPER_SAVE_BONUS_CAP,saves*GOALKEEPER_SAVE_STEP)-conceded*0.1
+    :0;
+  const personalBonus=goals*0.5+assists*0.3-ownGoals;
+  const formatCalibration=isGoalkeeper
+    ?(GOALKEEPER_FORMAT_OFFSETS[formatKey]??0)
+    :(RATING_FORMAT_OFFSETS[formatKey]??2.0);
+  const raw=base+personalBonus+resultBonus+goalkeeperBonus+formatCalibration;
+  const calibratedRaw=isGoalkeeper?raw:base+(raw-base)*0.64;
+  return Math.max(0,Math.min(10,Math.round(calibratedRaw*10)/10));
+};
+
 const adminTeamName=(team:any)=>{const colors:Record<string,string>={'Пунктуальные':'Белые','Сообразительные':'Тёмные','Красивые':'Красные','Стильные':'Жёлтые'};const name=team?.name||'Команда';return colors[name]?`${name} (${colors[name]})`:name;};
 const isNonNegativeInteger=(value:any)=>value!==''&&value!==null&&value!==undefined&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
 
@@ -688,29 +754,19 @@ export default function App(){
 
   const stats=useMemo(()=>({players:players.length,days:days.length,games:games.length,participants:dayPlayers.length}),[players,days,games,dayPlayers]);
   const rating=useMemo(()=>players.map(p=>{
-    const w=getEngine();
     const entries=dayPlayers.filter((x:any)=>String(x.player_id)===String(p.id));
-    // Aggregate stats directly from Beget API data. The hidden legacy iframe is
-    // used only for the rating formula, never as the source of goals/passes/saves.
-    const byDay=new Map<string,any>();
-    for(const entry of entries){
-      const key=String(entry.game_day_id);
-      const previous=byDay.get(key);
-      if(!previous||Number(entry.id||0)>Number(previous.id||0))byDay.set(key,entry);
-    }
-    const dailyRows=[...byDay.values()];
+    const dailyRows=uniqueEntriesByGameDay(entries);
     const sum=(field:string)=>dailyRows.reduce((total:number,row:any)=>total+(Number(row[field])||0),0);
     const goals=sum('goals');
     const assists=sum('assists');
     const conceded=sum('conceded');
     const saves=sum('saves');
     const ownGoals=sum('own_goals');
-    const legacyRating=Number(w?.playerTotals?.(p)?.rating);
-    const dayRatings=dailyRows.map((entry:any)=>Number(w?.dayRatingForEntry?.(entry))).filter((value:number)=>Number.isFinite(value));
+    const dayRatings=dailyRows.map((entry:any)=>calculateDailyRating(entry,players,games,teams,days));
     const base=dayRatings.length
-      ? dayRatings.reduce((total:number,value:number)=>total+value,0)/dayRatings.length
-      : Number.isFinite(legacyRating)?legacyRating:5;
-    const effects=getAttendanceEffects(entries,days,games,undefined,p.cancelled_absence_dates);
+      ?Math.round((dayRatings.reduce((total:number,value:number)=>total+value,0)/dayRatings.length)*100)/100
+      :(p.is_goalkeeper?5.5:5);
+    const effects=getAttendanceEffects(dailyRows,days,games,undefined,p.cancelled_absence_dates);
     const protectedAdmin=isProtectedAdminPlayer(p,playerAccountBadges);
     const absenceDebuff=!protectedAdmin&&p.debuff_enabled?Number(p.debuff_amount)||effects.totalDebuff:0;
     const adjustedRating=base+effects.loyaltyBonus-absenceDebuff;
@@ -738,7 +794,7 @@ export default function App(){
 
     <main className="content">
       {tab==='home' && <Home days={days} teams={teams} dayPlayers={dayPlayers} games={games} onOpen={openDay} ready={ready}/>} 
-      {tab==='rating' && <Rating rows={rating} icons={icons} playerBadges={playerAccountBadges} isAdmin={showAdminView} sort={ratingSort} setSort={setRatingSort} onPlayer={openProfile} days={days} dayPlayers={dayPlayers} engine={getEngine()}/>}
+      {tab==='rating' && <Rating rows={rating} icons={icons} playerBadges={playerAccountBadges} isAdmin={showAdminView} sort={ratingSort} setSort={setRatingSort} onPlayer={openProfile} days={days} teams={teams} games={games} dayPlayers={dayPlayers}/>}
       {tab==='account' && <AccountPage session={session} adminVerified={showAdminView} players={players} days={days} games={games} teams={teams} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onLoginSocial={async(provider)=>{const w=await waitForEngine();const result=await w.sb!.auth.signInWithOAuth({provider:provider as any,options:{redirectTo:window.location.origin+window.location.pathname,skipBrowserRedirect:true}});if(result.error)throw result.error;const authUrl=result.data?.url;if(!authUrl)throw new Error('Supabase не вернул ссылку для входа через Telegram.');window.location.assign(authUrl);}} onAdminLogin={()=>setLoginOpen(true)} onRefresh={refresh}/>} 
       {tab==='admin' && showAdminView && <Admin session={session} verified={adminVerified} stats={stats} section={adminSection} setSection={setAdminSection} onLogin={()=>setLoginOpen(true)} onLogout={logout} players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} onAdd={()=>setNewPlayerOpen(true)} onEdit={setEditingPlayer} onDelete={deletePlayer} onOpenDay={openDay} onEditDay={openEdit} onQuickEntry={()=>setQuickEntryOpen(true)} onRefresh={refresh} onAddDay={openAddGameDay} onDeleteDay={deleteGameDay} engine={getEngine()}/>} 
     </main>
@@ -747,7 +803,7 @@ export default function App(){
     {newPlayerOpen && <PlayerModal onClose={()=>setNewPlayerOpen(false)} onSave={addPlayer}/>}
     {newDayOpen && <CreateGameDayModal onClose={()=>setNewDayOpen(false)} onSaved={async(createdDay)=>{setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);setTab('home');await refresh();setDays(prev=>[createdDay,...prev.filter(d=>String(d.id)!==String(createdDay.id))]);}}/>}
     {editingPlayer && <PlayerModal player={editingPlayer} onClose={()=>setEditingPlayer(null)} onSave={updatePlayer}/>}
-    {playerProfile && <PlayerProfileModal player={playerProfile} days={days} teams={teams} dayPlayers={dayPlayers} games={games} icons={icons} engine={getEngine()} isAdmin={showAdminView} isProtectedAdmin={isProtectedAdminPlayer(playerProfile,playerAccountBadges)} onToggleDebuff={togglePlayerDebuff} onToggleCancelledDay={togglePlayerCancelledDay} onClose={()=>setPlayerProfile(null)}/>}
+    {playerProfile && <PlayerProfileModal player={playerProfile} days={days} teams={teams} dayPlayers={dayPlayers} games={games} icons={icons} isAdmin={showAdminView} isProtectedAdmin={isProtectedAdminPlayer(playerProfile,playerAccountBadges)} onToggleDebuff={togglePlayerDebuff} onToggleCancelledDay={togglePlayerCancelledDay} onClose={()=>setPlayerProfile(null)}/>}
     {dayModal!==null && <div className="legacy-modal-shell"><button className="shell-close" onClick={closeLegacyModal} aria-label="Закрыть окно"><X/></button></div>}
     {quickEntryOpen && session && <QuickEntryModal players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onClose={()=>setQuickEntryOpen(false)} onSaved={async()=>{await refresh();}}/>}
     {editDayId!==null && <EditDayModal dayId={editDayId} players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onClose={closeEditModal} onSaved={async()=>{setEditDayId(null);await refresh();}}/>}
@@ -772,7 +828,7 @@ function Home({days,teams,dayPlayers,games,onOpen,ready}:{days:any[];teams:any[]
  </section>
 }
 
-function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,dayPlayers,engine}:{rows:any[];icons:Record<string,string>;playerBadges:any[];isAdmin:boolean;sort:string;setSort:(v:string)=>void;onPlayer:(p:any)=>void;days:any[];dayPlayers:any[];engine:any}){
+function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,teams,games,dayPlayers}:{rows:any[];icons:Record<string,string>;playerBadges:any[];isAdmin:boolean;sort:string;setSort:(v:string)=>void;onPlayer:(p:any)=>void;days:any[];teams:any[];games:any[];dayPlayers:any[]}){
   const [periodFilter,setPeriodFilter]=useState('all');
   const [dateFrom,setDateFrom]=useState('');
   const [dateTo,setDateTo]=useState('');
@@ -790,14 +846,14 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,dayP
         const date=String(day?.game_date||'').slice(0,10);
         return date&&date>=from&&date<=to;
       });
-      const unique=entries.filter((entry:any,i:number,list:any[])=>list.findIndex((v:any)=>String(v.game_day_id)===String(entry.game_day_id))===i);
-      const sum=(key:string)=>entries.reduce((total:number,entry:any)=>total+(Number(entry[key])||0),0);
-      const dayRatings=unique.map((entry:any)=>Number(engine?.dayRatingForEntry?.(entry))).filter((v:number)=>Number.isFinite(v));
-      const rating=dayRatings.length?dayRatings.reduce((a:number,b:number)=>a+b,0)/dayRatings.length:0;
+      const unique=uniqueEntriesByGameDay(entries);
+      const sum=(key:string)=>unique.reduce((total:number,entry:any)=>total+(Number(entry[key])||0),0);
+      const dayRatings=unique.map((entry:any)=>calculateDailyRating(entry,[row.p],games,teams,days));
+      const rating=dayRatings.length?Math.round((dayRatings.reduce((x:number,y:number)=>x+y,0)/dayRatings.length)*100)/100:0;
       const goals=sum('goals'),assists=sum('assists');
-      return {...row,s:{...row.s,days:unique.length,goals,assists,gp:goals+assists,saves:sum('saves'),conceded:sum('conceded'),ownGoals:sum('own_goals'),rating:Number(rating.toFixed(2)),loyaltyBonus:0,absenceDebuff:0}};
+      return {...row,s:{...row.s,days:unique.length,goals,assists,gp:goals+assists,saves:sum('saves'),conceded:sum('conceded'),ownGoals:sum('own_goals'),rating,loyaltyBonus:0,absenceDebuff:0}};
     });
-  },[rows,periodFilter,dateFrom,dateTo,dayPlayers,days,engine]);
+  },[rows,periodFilter,dateFrom,dateTo,dayPlayers,days,teams,games]);
   const items=[...scopedRows].sort((a,b)=>{
     const name=(a.p.name||'').localeCompare(b.p.name||'','ru',{sensitivity:'base'});
     if(sort==='name') return name;
@@ -1106,7 +1162,8 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
     loadMatch();return()=>{cancelled=true;};
   },[gameId,dayId,dayPlayers.length]);
   const setStat=(pid:any,key:string,value:any)=>setDraft(d=>({...d,[String(pid)]:{...(d[String(pid)]||{}),[key]:key==='goalkeeper'?!!value:(value===''?'':Number(value))}}));
-  const rating=(entry:any,teamId:any,playerId:any)=>engine?.dayRatingForEntry?Number(engine.dayRatingForEntry({game_day_id:Number(dayId),team_id:Number(teamId),player_id:Number(playerId),goals:+entry.goals||0,assists:+entry.assists||0,conceded:+entry.conceded||0,own_goals:+entry.own_goals||0,saves:+entry.saves||0,goalkeeper:!!entry.goalkeeper},dayGames)).toFixed(1):'5.0';
+  const ratingGames=dayGames.map(item=>String(item.id)===String(gameId)?{...item,score_a:Number(scoreA)||0,score_b:Number(scoreB)||0}:item);
+  const rating=(entry:any,teamId:any,playerId:any)=>calculateDailyRating({game_day_id:Number(dayId),team_id:Number(teamId),player_id:Number(playerId),goals:+entry.goals||0,assists:+entry.assists||0,conceded:+entry.conceded||0,own_goals:+entry.own_goals||0,saves:+entry.saves||0,goalkeeper:!!entry.goalkeeper},players,ratingGames,dayTeams,days).toFixed(1);
   useEffect(()=>{
     if(dayTeams.length>=2){
       setNewTeamA(String(dayTeams[0].id));
@@ -1160,7 +1217,7 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
     }finally{setSaving(false);}
   };
   const roster=(arr:any[],team:any)=><div className="quick-roster"><div className="quick-team-title"><span className="team-dot" style={{'--team':team?.color||'#cfb842'} as any}></span><b>{adminTeamName(team)}</b><small>{arr.length} игроков</small></div>{arr.length?arr.map(item=>{const p=item.player,d=draft[String(p.id)]||{};return <div className="quick-player" key={p.id}><div className="quick-player-name"><b>{p.name}</b><small>{p.position||'Игрок'}</small></div><label>{icon('goal',20)}<span>Г</span><input type="number" min="0" step="1" value={d.goals??0} onChange={e=>setStat(p.id,'goals',e.target.value)}/></label><label>{icon('pass',20)}<span>П</span><input type="number" min="0" step="1" value={d.assists??0} onChange={e=>setStat(p.id,'assists',e.target.value)}/></label><label>{icon('own',20)}<span>АГ</span><input type="number" min="0" step="1" value={d.own_goals??0} onChange={e=>setStat(p.id,'own_goals',e.target.value)}/></label><label>{icon('saves',20)}<span>С</span><input type="number" min="0" step="1" value={d.saves??0} onChange={e=>setStat(p.id,'saves',e.target.value)}/></label><label>{icon('conceded',20)}<span>Пр</span><input type="number" min="0" step="1" value={d.conceded??0} onChange={e=>setStat(p.id,'conceded',e.target.value)}/></label><button type="button" className={d.goalkeeper?'quick-gk active':'quick-gk'} onClick={()=>setStat(p.id,'goalkeeper',!d.goalkeeper)}>{icon('saves',20)}<span>В воротах</span></button><strong className="quick-rating">{rating(d,item.team_id,p.id)}</strong></div>;}):<div className="quick-empty">В этой команде пока нет назначенных игроков.</div>}</div>;
-  return <div className="modal-backdrop quick-backdrop"><div className="modal-card quick-card"><button className="modal-x" onClick={onClose}><X/></button><div className="eyebrow">АДМИН · БЫСТРАЯ СТАТИСТИКА</div><h2>Заполнение во время паузы</h2><p className="muted">Выбери игровой день, создай игру из двух команд или открой существующую. Статистика сохраняется отдельно для каждой игры, затем суммируется в рейтинг дня и общий рейтинг.</p><div className="quick-selects"><label>Игровой день<select value={dayId} onChange={e=>{setDayId(e.target.value);setGameId('');}}><option value="">Выбрать игровой день</option>{days.map(d=><option key={d.id} value={d.id}>{fmtDate(d.game_date)} · {d.place||'Без места'}</option>)}</select></label>{day&&<label>Игра<select value={gameId} onChange={e=>setGameId(e.target.value)}><option value="">Выбрать игру</option>{dayGames.map(g=>{const a=dayTeams.find(t=>String(t.id)===String(g.team_a_id));const b=dayTeams.find(t=>String(t.id)===String(g.team_b_id));return <option key={g.id} value={g.id}>№{g.game_order||dayGames.findIndex(x=>String(x.id)===String(g.id))+1}: {adminTeamName(a)} — {adminTeamName(b)}</option>})}</select></label>}</div>{day&&<div className="quick-create-game"><h3>Создать игру</h3><div className="quick-selects"><label>Команда 1<select value={newTeamA} onChange={e=>setNewTeamA(e.target.value)}><option value="">Выбрать команду</option>{dayTeams.map(t=><option key={t.id} value={t.id}>{adminTeamName(t)}</option>)}</select></label><label>Команда 2<select value={newTeamB} onChange={e=>setNewTeamB(e.target.value)}><option value="">Выбрать команду</option>{dayTeams.map(t=><option key={t.id} value={t.id}>{adminTeamName(t)}</option>)}</select></label></div><button type="button" className="primary-btn" onClick={createGame} disabled={creatingGame||dayTeams.length<2}>{creatingGame?'Создаём…':'+ Создать игру'}</button>{dayTeams.length<2&&<small>Для создания игры нужно минимум две команды в выбранном игровом дне.</small>}</div>}{day&&<div className="quick-day-rating"><h3>Общий рейтинг игрового дня</h3><p>Рейтинг учитывает статистику всего дня; ниже — не рейтинг отдельного матча.</p><div className="quick-day-rating-list">{dayPlayers.filter(x=>String(x.game_day_id)===String(dayId)).map(x=>{const player=players.find(p=>String(p.id)===String(x.player_id));const team=dayTeams.find(t=>String(t.id)===String(x.team_id));const value=engine?.dayRatingForEntry?Number(engine.dayRatingForEntry(x,dayGames)):5;return player?<div key={x.player_id}><span>{player.name}<small>{adminTeamName(team)}</small></span><b>{Number.isFinite(value)?value.toFixed(1):'5.0'}</b></div>:null;})}</div></div>}{game&&<><div className="quick-score"><div><b>{adminTeamName(teamA)}</b><input type="number" min="0" step="1" value={scoreA} onChange={e=>setScoreA(e.target.value)}/></div><span>:</span><div><input type="number" min="0" step="1" value={scoreB} onChange={e=>setScoreB(e.target.value)}/><b>{adminTeamName(teamB)}</b></div></div><div className="quick-rosters">{roster(rosterA,teamA)}{roster(rosterB,teamB)}</div><div className="quick-footer"><span>{error||(statsLoading?'Загружаем статистику выбранного матча…':'Статистика сохраняется отдельно для каждой игры. После сохранения можно выбрать следующую игру.')}</span><button className="primary-btn" onClick={save} disabled={saving||statsLoading}>{saving?'Сохраняем…':'💾 Сохранить'}</button></div></>}</div></div>;
+  return <div className="modal-backdrop quick-backdrop"><div className="modal-card quick-card"><button className="modal-x" onClick={onClose}><X/></button><div className="eyebrow">АДМИН · БЫСТРАЯ СТАТИСТИКА</div><h2>Заполнение во время паузы</h2><p className="muted">Выбери игровой день, создай игру из двух команд или открой существующую. Статистика сохраняется отдельно для каждой игры, затем суммируется в рейтинг дня и общий рейтинг.</p><div className="quick-selects"><label>Игровой день<select value={dayId} onChange={e=>{setDayId(e.target.value);setGameId('');}}><option value="">Выбрать игровой день</option>{days.map(d=><option key={d.id} value={d.id}>{fmtDate(d.game_date)} · {d.place||'Без места'}</option>)}</select></label>{day&&<label>Игра<select value={gameId} onChange={e=>setGameId(e.target.value)}><option value="">Выбрать игру</option>{dayGames.map(g=>{const a=dayTeams.find(t=>String(t.id)===String(g.team_a_id));const b=dayTeams.find(t=>String(t.id)===String(g.team_b_id));return <option key={g.id} value={g.id}>№{g.game_order||dayGames.findIndex(x=>String(x.id)===String(g.id))+1}: {adminTeamName(a)} — {adminTeamName(b)}</option>})}</select></label>}</div>{day&&<div className="quick-create-game"><h3>Создать игру</h3><div className="quick-selects"><label>Команда 1<select value={newTeamA} onChange={e=>setNewTeamA(e.target.value)}><option value="">Выбрать команду</option>{dayTeams.map(t=><option key={t.id} value={t.id}>{adminTeamName(t)}</option>)}</select></label><label>Команда 2<select value={newTeamB} onChange={e=>setNewTeamB(e.target.value)}><option value="">Выбрать команду</option>{dayTeams.map(t=><option key={t.id} value={t.id}>{adminTeamName(t)}</option>)}</select></label></div><button type="button" className="primary-btn" onClick={createGame} disabled={creatingGame||dayTeams.length<2}>{creatingGame?'Создаём…':'+ Создать игру'}</button>{dayTeams.length<2&&<small>Для создания игры нужно минимум две команды в выбранном игровом дне.</small>}</div>}{day&&<div className="quick-day-rating"><h3>Общий рейтинг игрового дня</h3><p>Рейтинг учитывает статистику всего дня; ниже — не рейтинг отдельного матча.</p><div className="quick-day-rating-list">{dayPlayers.filter(x=>String(x.game_day_id)===String(dayId)).map(x=>{const player=players.find(p=>String(p.id)===String(x.player_id));const team=dayTeams.find(t=>String(t.id)===String(x.team_id));const value=calculateDailyRating(x,players,ratingGames,dayTeams,days);return player?<div key={x.player_id}><span>{player.name}<small>{adminTeamName(team)}</small></span><b>{Number.isFinite(value)?value.toFixed(1):'5.0'}</b></div>:null;})}</div></div>}{game&&<><div className="quick-score"><div><b>{adminTeamName(teamA)}</b><input type="number" min="0" step="1" value={scoreA} onChange={e=>setScoreA(e.target.value)}/></div><span>:</span><div><input type="number" min="0" step="1" value={scoreB} onChange={e=>setScoreB(e.target.value)}/><b>{adminTeamName(teamB)}</b></div></div><div className="quick-rosters">{roster(rosterA,teamA)}{roster(rosterB,teamB)}</div><div className="quick-footer"><span>{error||(statsLoading?'Загружаем статистику выбранного матча…':'Статистика сохраняется отдельно для каждой игры. После сохранения можно выбрать следующую игру.')}</span><button className="primary-btn" onClick={save} disabled={saving||statsLoading}>{saving?'Сохраняем…':'💾 Сохранить'}</button></div></>}</div></div>;
 }
 
 
@@ -1262,7 +1319,7 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,engine,on
       </div>
     </div>;
   };
-  const ratingFor=(x:any)=>{ if(!x.teamId || !engine?.dayRatingForEntry) return 5; const value=Number(engine.dayRatingForEntry({game_day_id:dayId,team_id:Number(x.teamId),player_id:Number(x.playerId),goals:Number(x.goals)||0,assists:Number(x.assists)||0,conceded:Number(x.conceded)||0,own_goals:Number(x.ownGoals)||0,saves:Number(x.saves)||0,goalkeeper:!!x.goalkeeper},gameDraft)); return Number.isFinite(value)?value:5; };
+  const ratingFor=(x:any)=>{ if(!x.teamId) return 5; return calculateDailyRating({game_day_id:dayId,team_id:Number(x.teamId),player_id:Number(x.playerId),goals:Number(x.goals)||0,assists:Number(x.assists)||0,conceded:Number(x.conceded)||0,own_goals:Number(x.ownGoals)||0,saves:Number(x.saves)||0,goalkeeper:!!x.goalkeeper},players,gameDraft,teamDraft,days); };
   const save=async()=>{
     if(!date){setError('Укажи дату игрового дня.');return;}
     if(gameDraft.some(g=>!g.team_a_id||!g.team_b_id||String(g.team_a_id)===String(g.team_b_id)||!teamDraft.some(t=>String(t.id)===String(g.team_a_id))||!teamDraft.some(t=>String(t.id)===String(g.team_b_id)))){
@@ -1428,34 +1485,34 @@ function LoyaltyProgress({totalDays,absenceDebuff=0,absenceDays=0}:{totalDays:nu
   </div>;
 }
 
-function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,engine,isAdmin,isProtectedAdmin,onToggleDebuff,onToggleCancelledDay}:{player:any;days:any[];teams:any[];dayPlayers:any[];games:any[];icons:Record<string,string>;onClose:()=>void;engine:any;isAdmin:boolean;isProtectedAdmin:boolean;onToggleDebuff:(playerId:number,enabled:boolean)=>Promise<any>;onToggleCancelledDay:(playerId:number,cancelled:boolean)=>Promise<any>}){
+function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,isAdmin,isProtectedAdmin,onToggleDebuff,onToggleCancelledDay}:{player:any;days:any[];teams:any[];dayPlayers:any[];games:any[];icons:Record<string,string>;onClose:()=>void;isAdmin:boolean;isProtectedAdmin:boolean;onToggleDebuff:(playerId:number,enabled:boolean)=>Promise<any>;onToggleCancelledDay:(playerId:number,cancelled:boolean)=>Promise<any>}){
   const [debuffBusy,setDebuffBusy]=useState(false),[debuffError,setDebuffError]=useState('');
   const [cancelledBusy,setCancelledBusy]=useState(false),[cancelledError,setCancelledError]=useState('');
   const cancelledToday=(Array.isArray(player.cancelled_absence_dates)?player.cancelled_absence_dates:[]).some((date:any)=>String(date).slice(0,10)===localDateKey());
   const toggleCancelledDay=async()=>{if(cancelledBusy)return;setCancelledBusy(true);setCancelledError('');try{await onToggleCancelledDay(Number(player.id),!cancelledToday);}catch(error:any){setCancelledError(error?.message||'Не удалось сохранить отметку.');}finally{setCancelledBusy(false);}};
   const toggleDebuff=async()=>{if(debuffBusy)return;setDebuffBusy(true);setDebuffError('');try{await onToggleDebuff(Number(player.id),!player.debuff_enabled);}catch(error:any){setDebuffError(error?.message||'Не удалось изменить дебафф.');}finally{setDebuffBusy(false);}};
   const icon=(name:string,size=28)=>icons[name]?<img className="profile-icon" src={icons[name]} style={{width:size,height:size}} alt=""/>:<span className="profile-icon-fallback">•</span>;
-  const getEngine=()=>engine;
-  // Keep profile participation count/history aligned with the main rating: one entry per distinct game day.
-  // The legacy playerDayEntries helper can omit days, so use the same dayPlayers source as the rating table.
-  const entries:any[]=dayPlayers.filter(x=>String(x.player_id)===String(player.id)).filter((x,i,a)=>a.findIndex(y=>String(y.game_day_id)===String(x.game_day_id))===i);
-  const playedDays=entries.length;
-  const canonicalTotals=getEngine()?.playerTotals?.(player);
-  const totals={
-    goals:canonicalTotals?.goals??entries.reduce((s,x)=>s+(+x.goals||0),0),
-    assists:canonicalTotals?.assists??entries.reduce((s,x)=>s+(+x.assists||0),0),
-    saves:canonicalTotals?.saves??entries.reduce((s,x)=>s+(+x.saves||0),0),
-    conceded:canonicalTotals?.conceded??entries.reduce((s,x)=>s+(+x.conceded||0),0),
-    ownGoals:canonicalTotals?.ownGoals??entries.reduce((s,x)=>s+(+x.own_goals||0),0),
-  };
-  const history=entries.map(x=>{
-    const d=days.find(v=>v.id===x.game_day_id); const t=teams.find(v=>v.id===x.team_id);
-    const r=getEngine()?.teamResultsForDay?.(x.game_day_id,x.team_id,undefined)||{wins:0,draws:0,losses:0,played:0};
-    const rawRating=Number(getEngine()?.dayRatingForEntry?.(x)); const rating=Number.isFinite(rawRating)?rawRating:(player.is_goalkeeper?5.5:5);
-    return {x,d,t,r,rating};
-  }).sort((a,b)=>(b.d?.game_date||'').localeCompare(a.d?.game_date||''));
-  const savedOverall=Number(getEngine()?.playerTotals?.(player)?.rating); const baseOverall=Number.isFinite(savedOverall)?savedOverall:(history.length?history.reduce((s,x)=>s+x.rating,0)/history.length:(player.is_goalkeeper?5.5:5)); const effects=getAttendanceEffects(dayPlayers.filter((x:any)=>String(x.player_id)===String(player.id)),days,games,undefined,player.cancelled_absence_dates); const absenceDebuff=!isProtectedAdmin&&player.debuff_enabled?Number(player.debuff_amount)||effects.totalDebuff:0; const adjustedOverall=baseOverall+effects.loyaltyBonus-absenceDebuff; const overall=Number((isOwnerPlayer(player)?Math.max(7,adjustedOverall):adjustedOverall).toFixed(2));
-  return <div className="modal-backdrop profile-backdrop">
+  const entries:any[]=uniqueEntriesByGameDay(dayPlayers.filter(x=>String(x.player_id)===String(player.id)));
+   const playedDays=entries.length;
+   const totals={
+     goals:entries.reduce((s,x)=>s+(+x.goals||0),0),
+     assists:entries.reduce((s,x)=>s+(+x.assists||0),0),
+     saves:entries.reduce((s,x)=>s+(+x.saves||0),0),
+     conceded:entries.reduce((s,x)=>s+(+x.conceded||0),0),
+     ownGoals:entries.reduce((s,x)=>s+(+x.own_goals||0),0),
+   };
+   const history=entries.map(x=>{
+     const d=days.find(v=>String(v.id)===String(x.game_day_id)); const t=teams.find(v=>String(v.id)===String(x.team_id));
+     const r=calculateTeamResultsForDay(x.game_day_id,x.team_id,games);
+     const rating=calculateDailyRating(x,[player],games,teams,days);
+     return {x,d,t,r,rating};
+   }).sort((a,b)=>(b.d?.game_date||'').localeCompare(a.d?.game_date||''));
+   const baseOverall=history.length?Math.round((history.reduce((s,x)=>s+x.rating,0)/history.length)*100)/100:(player.is_goalkeeper?5.5:5);
+   const effects=getAttendanceEffects(entries,days,games,undefined,player.cancelled_absence_dates);
+   const absenceDebuff=!isProtectedAdmin&&player.debuff_enabled?Number(player.debuff_amount)||effects.totalDebuff:0;
+   const adjustedOverall=baseOverall+effects.loyaltyBonus-absenceDebuff;
+   const overall=Number((isOwnerPlayer(player)?Math.max(7,adjustedOverall):adjustedOverall).toFixed(2));
+   return <div className="modal-backdrop profile-backdrop">
     <div className="modal-card profile-card">
       <button className="modal-x" onClick={onClose} aria-label="Закрыть"><X/></button>
       <div className="eyebrow">ПРОФИЛЬ ИГРОКА</div>
