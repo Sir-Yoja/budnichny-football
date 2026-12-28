@@ -683,18 +683,34 @@ export default function App(){
   const stats=useMemo(()=>({players:players.length,days:days.length,games:games.length,participants:dayPlayers.length}),[players,days,games,dayPlayers]);
   const rating=useMemo(()=>players.map(p=>{
     const w=getEngine();
-    const totals=w?.playerTotals?.(p);
     const entries=dayPlayers.filter((x:any)=>String(x.player_id)===String(p.id));
-    // Count distinct played dates, not match count or duplicate stat rows.
-    const playedDays=new Set(entries.map((x:any)=>String(x.game_day_id))).size;
-    const effects=getAttendanceEffects(dayPlayers.filter((x:any)=>String(x.player_id)===String(p.id)),days,games,undefined,p.cancelled_absence_dates);
-    const baseRating=Number(totals?.rating),base=Number.isFinite(baseRating)?baseRating:5;
+    // Aggregate stats directly from Beget API data. The hidden legacy iframe is
+    // used only for the rating formula, never as the source of goals/passes/saves.
+    const byDay=new Map<string,any>();
+    for(const entry of entries){
+      const key=String(entry.game_day_id);
+      const previous=byDay.get(key);
+      if(!previous||Number(entry.id||0)>Number(previous.id||0))byDay.set(key,entry);
+    }
+    const dailyRows=[...byDay.values()];
+    const sum=(field:string)=>dailyRows.reduce((total:number,row:any)=>total+(Number(row[field])||0),0);
+    const goals=sum('goals');
+    const assists=sum('assists');
+    const conceded=sum('conceded');
+    const saves=sum('saves');
+    const ownGoals=sum('own_goals');
+    const legacyRating=Number(w?.playerTotals?.(p)?.rating);
+    const dayRatings=dailyRows.map((entry:any)=>Number(w?.dayRatingForEntry?.(entry))).filter((value:number)=>Number.isFinite(value));
+    const base=dayRatings.length
+      ? dayRatings.reduce((total:number,value:number)=>total+value,0)/dayRatings.length
+      : Number.isFinite(legacyRating)?legacyRating:5;
+    const effects=getAttendanceEffects(entries,days,games,undefined,p.cancelled_absence_dates);
     const protectedAdmin=isProtectedAdminPlayer(p,playerAccountBadges);
     const absenceDebuff=!protectedAdmin&&p.debuff_enabled?Number(p.debuff_amount)||effects.totalDebuff:0;
     const adjustedRating=base+effects.loyaltyBonus-absenceDebuff;
-    const s={...(totals||{goals:0,assists:0,gp:0,saves:0,conceded:0,ownGoals:0,rating:5}),days:playedDays,baseRating:base,loyaltyBonus:effects.loyaltyBonus,absenceDebuff,absenceDays:effects.absenceDays,candidateDebuff:protectedAdmin?0:effects.candidateDebuff,streakDays:effects.streakDays,rating:Number((isOwnerPlayer(p)?Math.max(7,adjustedRating):adjustedRating).toFixed(2))};
+    const s={goals,assists,gp:goals+assists,conceded,saves,ownGoals,days:dailyRows.length,baseRating:base,loyaltyBonus:effects.loyaltyBonus,absenceDebuff,absenceDays:effects.absenceDays,candidateDebuff:protectedAdmin?0:effects.candidateDebuff,streakDays:effects.streakDays,rating:Number((isOwnerPlayer(p)?Math.max(7,adjustedRating):adjustedRating).toFixed(2))};
     return {p,s};
-  }).sort((a,b)=>(b.s.rating||0)-(a.s.rating||0)),[players,dayPlayers,games,teams,days,ready]);
+  }).sort((a,b)=>(b.s.rating||0)-(a.s.rating||0)),[players,dayPlayers,games,teams,days,ready,playerAccountBadges]);
 
   return <div className="app" style={legacyBackground ? {backgroundImage: legacyBackground} : undefined}>
     <iframe ref={frame} onLoad={onLoad} className={dayModal!==null ? "engine editor-visible" : "engine"} title="data-engine" src={`${import.meta.env.BASE_URL}legacy.html`}/>
