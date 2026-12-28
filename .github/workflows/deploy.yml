@@ -375,9 +375,13 @@ jobs:
           try {
             const page = await browser.newPage();
             const runtimeErrors = [];
+            const consoleErrors = [];
             const failedAssets = [];
 
             page.on('pageerror', error => runtimeErrors.push(error.stack || error.message));
+            page.on('console', message => {
+              if (message.type() === 'error') consoleErrors.push(message.text());
+            });
             page.on('response', response => {
               const url = response.url();
               if (url.startsWith('https://tvoi-bf.ru/') && response.status() >= 400) {
@@ -394,10 +398,25 @@ jobs:
             }
 
             await page.waitForSelector('.topbar', { timeout: 30000 });
-            await page.waitForFunction(() => {
-              const loading = document.querySelector('.loading');
-              return !loading || !loading.textContent?.includes('Загружаем данные');
-            }, null, { timeout: 30000 });
+            try {
+              await page.waitForFunction(() => {
+                const loading = document.querySelector('.loading');
+                return !loading || !loading.textContent?.includes('Загружаем данные');
+              }, null, { timeout: 30000 });
+            } catch (error) {
+              const diagnostics = await page.evaluate(() => ({
+                loadingText: document.querySelector('.loading')?.textContent || null,
+                rootText: document.getElementById('root')?.innerText?.slice(0, 800) || '',
+                iframeState: document.querySelector('iframe[title="data-engine"]')?.contentDocument?.readyState || 'missing',
+                apiRequests: performance.getEntriesByType('resource')
+                  .filter(entry => entry.name.includes('/api/'))
+                  .map(entry => entry.name.split('?')[0])
+              }));
+              console.error('APP_BOOT_DIAGNOSTICS ' + JSON.stringify({
+                ...diagnostics, runtimeErrors, consoleErrors
+              }));
+              throw error;
+            }
 
             await page.getByRole('button', { name: 'Рейтинг', exact: true }).click();
             await page.waitForSelector('.rating-page', { timeout: 15000 });
