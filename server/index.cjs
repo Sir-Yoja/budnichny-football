@@ -531,11 +531,9 @@ app.get('/api/admin/link-requests', requireAuth, requireAdmin, async (req, res) 
   try {
     const result = await db.query(`
       SELECT r.id, r.user_id, r.player_id, r.status, r.note, r.review_note,
-             r.created_at, r.reviewed_at, p.name AS player_name,
-             u.email
+             r.created_at, r.reviewed_at, p.name AS player_name
       FROM public.player_link_requests r
       LEFT JOIN public.players p ON p.id = r.player_id
-      LEFT JOIN auth.users u ON u.id = r.user_id
       WHERE r.status = 'pending'
       ORDER BY r.created_at ASC
       LIMIT 500
