@@ -141,7 +141,7 @@ export default function App(){
 
   const getEngine=()=>frame.current?.contentWindow as Engine|null;
   const refresh=useCallback(async()=>{
-    const w=getEngine(); if(!w)return;
+    const w=getEngine();
     try{
       const bg=w.document ? getComputedStyle(w.document.body).backgroundImage : '';
       if(bg && bg!=='none') setLegacyBackground(bg);
@@ -152,20 +152,22 @@ export default function App(){
       if(response.ok)apiLeague=await response.json();
     }catch(error){console.warn('API лиги временно недоступен, используем резервный источник:',error);}
     // Keep the legacy iframe engine in sync with the Beget API data.
-    if(apiLeague)w.setLeagueDataFromApi?.(apiLeague);
-    if(!apiLeague){
+    if(apiLeague)w?.setLeagueDataFromApi?.(apiLeague);
+    if(!apiLeague&&w){
       try{ await Promise.all([w.loadPlayers?.(),w.loadDays?.()]); }
       catch(e){ console.error(e); }
     }
-    try{ if(!w.__leagueIcons) w.renderPlayers?.(); }catch{}
-    const state=w.getLeagueState?.();
-    const loadedPlayers=[...(apiLeague?.players||state?.players||w.players||[])];
+    try{ if(w && !w.__leagueIcons) w.renderPlayers?.(); }catch{}
+    const state=w?.getLeagueState?.();
+    const loadedPlayers=[...(apiLeague?.players||state?.players||w?.players||[])];
     setPlayers(loadedPlayers);
-    setDays([...(apiLeague?.game_days||state?.days||w.days||[])]);
-    setTeams([...(apiLeague?.teams||state?.teams||w.teams||[])]);
-    setGames([...(apiLeague?.games||state?.games||w.games||[])]);
-    setDayPlayers([...(apiLeague?.game_day_players||state?.dayPlayers||w.dayPlayers||[])]);
-    setIcons({...((w.__leagueIcons||{}) as Record<string,string>)});
+    setDays([...(apiLeague?.game_days||state?.days||w?.days||[])]);
+    setTeams([...(apiLeague?.teams||state?.teams||w?.teams||[])]);
+    setGames([...(apiLeague?.games||state?.games||w?.games||[])]);
+    setDayPlayers([...(apiLeague?.game_day_players||state?.dayPlayers||w?.dayPlayers||[])]);
+    setIcons({...((w?.__leagueIcons||{}) as Record<string,string>)});
+    // Core league data is ready; secondary account/effect requests must not block the public page.
+    setReady(true);
     let loadedBadges:any[]=[];
     try{
       const response=await fetch('/api/player-account-badges',{credentials:'same-origin',cache:'no-store'});
@@ -173,9 +175,9 @@ export default function App(){
     }catch(error){console.warn('Не удалось загрузить отметки аккаунтов игроков:',error);}
     try{
       // Attendance calculations stay in the client, but all writes go through the Beget API.
-      const attendanceDays=apiLeague?.game_day_players||state?.dayPlayers||w.dayPlayers||[];
-      const attendanceGameDays=apiLeague?.game_days||state?.days||w.days||[];
-      const attendanceGames=apiLeague?.games||state?.games||w.games||[];
+      const attendanceDays=apiLeague?.game_day_players||state?.dayPlayers||w?.dayPlayers||[];
+      const attendanceGameDays=apiLeague?.game_days||state?.days||w?.days||[];
+      const attendanceGames=apiLeague?.games||state?.games||w?.games||[];
       for(const player of loadedPlayers){
         // Protected administrator accounts are excluded locally; the API independently blocks edits.
         if(isProtectedAdminPlayer(player,loadedBadges)){
@@ -209,11 +211,11 @@ export default function App(){
         setSession({user:{id:user.user_id||user.id,email:user.username||user.email,app_metadata:{providers:user.providers||[]},user_metadata:{}}});
         const allowed=local?.verified===true;
         setAdminVerified(allowed);
-        const legacyButton=w.document?.getElementById('heroAdminBtn');
+        const legacyButton=w?.document?.getElementById('heroAdminBtn');
         legacyButton?.classList.toggle('admin-visible',allowed);
       }else{
         // Keep existing player-account sessions working during the staged migration.
-        const current=(await w.sb?.auth.getSession())?.data?.session||null;
+        const current=(await w?.sb?.auth.getSession())?.data?.session||null;
         if(current){
           await syncBegetSession(w.sb,current);
           setSession(current);
@@ -223,6 +225,10 @@ export default function App(){
     }catch{setAdminVerified(false)}
     setReady(true);
   },[]);
+
+  // Load public league data from the Beget API as soon as React mounts.
+  // The hidden legacy iframe loads third-party scripts and must not gate the page startup.
+  useEffect(()=>{void refresh();},[refresh]);
 
   const onLoad=()=>{
     const w=getEngine();
