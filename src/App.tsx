@@ -1375,8 +1375,9 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,onClose,o
     if(!Number.isSafeInteger(playerId)||!players.some(p=>Number(p.id)===playerId))return;
     setPlayerDraft(prev=>prev.map(x=>Number(x.playerId)===playerId?{...x,teamId}:x));
   };
-  const removePlayerFromDay=(playerId:number)=>{
-    setPlayerDraft(prev=>prev.map(x=>Number(x.playerId)===playerId?{...x,teamId:''}:x));
+  const removePlayerFromDay=(playerId:number|string)=>{
+    // PostgreSQL BIGINT IDs arrive from the Beget API as strings; compare IDs consistently.
+    setPlayerDraft(prev=>prev.map(x=>String(x.playerId)===String(playerId)?{...x,teamId:''}:x));
   };
   const playerStats=(p:any,x:any)=>{
     const gp=Number(x.goals||0)+Number(x.assists||0);
