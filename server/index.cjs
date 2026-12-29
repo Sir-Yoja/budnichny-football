@@ -562,8 +562,11 @@ app.get('/api/admin/link-requests', requireAuth, requireAdmin, async (req, res) 
 app.get('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
   try {
     const result = await db.query(`
-      SELECT u.id AS user_id, u.email, u.created_at,
-             COALESCE(up.role, 'guest') AS role,
+      SELECT u.id AS user_id,
+             COALESCE(admin.email, u.email) AS email,
+             u.created_at,
+             CASE WHEN admin.id IS NOT NULL THEN 'admin'
+                  ELSE COALESCE(up.role, 'guest') END AS role,
              up.linked_player_id, p.name AS linked_player_name,
              COALESCE(
                array_agg(DISTINCT i.provider) FILTER (WHERE i.provider IS NOT NULL),
@@ -572,8 +575,12 @@ app.get('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
       FROM auth.users u
       LEFT JOIN public.user_profiles up ON up.user_id = u.id
       LEFT JOIN public.players p ON p.id = up.linked_player_id
+      LEFT JOIN public.admin_users admin
+        ON admin.linked_auth_user_id = u.id AND admin.is_active = true
       LEFT JOIN auth.identities i ON i.user_id = u.id
-      GROUP BY u.id, u.email, u.created_at, up.role, up.linked_player_id, p.name
+      WHERE up.linked_player_id IS NOT NULL OR admin.id IS NOT NULL
+      GROUP BY u.id, u.email, u.created_at, admin.id, admin.email,
+               up.role, up.linked_player_id, p.name
       ORDER BY u.created_at DESC
       LIMIT 1000
     `);
