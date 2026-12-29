@@ -42,7 +42,7 @@ BEGIN
     IF v_sequence IS NULL THEN
       v_sequence := format('%I.%I','public',v_table || '_id_seq');
       EXECUTE format('CREATE SEQUENCE IF NOT EXISTS %s AS bigint',v_sequence);
-      EXECUTE format('ALTER SEQUENCE %s OWNED BY %I.%I',v_sequence,'public',v_table);
+      EXECUTE format('ALTER SEQUENCE %s OWNED BY %I.%I.id',v_sequence,'public',v_table);
       EXECUTE format(
         'ALTER TABLE %I.%I ALTER COLUMN id SET DEFAULT nextval(%L::regclass)',
         'public',v_table,v_sequence
