@@ -79,6 +79,15 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
  const absenceAnchor=lastAttendanceDate>=DEBUFF_START_DATE?lastAttendanceDate:DEBUFF_START_DATE;
  // A game day created in the system but not yet saved as complete means the
  // administrator may still be entering attendance. Do not treat that gap as absence.
+ const completedGameDates=(days||[])
+  .filter((day:any)=>day?.attendance_entry_complete!==false)
+  .map((day:any)=>String(day?.game_date||'').slice(0,10))
+  .filter((date:string)=>date&&date<=today&&(games||[]).some((game:any)=>{
+   const day=(days||[]).find((item:any)=>String(item.id)===String(game.game_day_id));
+   return String(day?.game_date||'').slice(0,10)===date&&day?.attendance_entry_complete!==false;
+  }))
+  .sort();
+ const latestCompletedGameDate=completedGameDates[completedGameDates.length-1]||absenceAnchor;
  const pendingGameDay=(days||[])
   .filter((day:any)=>{
    const date=String(day?.game_date||'').slice(0,10);
@@ -86,12 +95,13 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
   })
   .sort((a:any,b:any)=>String(a.game_date).localeCompare(String(b.game_date)))[0]||null;
  const attendancePending=!!pendingGameDay;
- const absenceDays=Math.max(0,effectiveGap(absenceAnchor,today));
- // Debuff reflects only the current uninterrupted absence period, and only
- // after every recorded game day in that interval has been completed.
+ // The absence clock advances only through a fully entered game day, never
+ // simply because calendar time passed while the administrator was entering data.
+ const absenceDays=Math.max(0,effectiveGap(absenceAnchor,latestCompletedGameDate));
+ // A pending newer day pauses new debuff updates until its attendance is saved.
  const candidateDebuff=!attendancePending&&dates.length>0&&absenceDays>=8?Number((Math.floor(absenceDays/8)*0.08).toFixed(2)):0;
  const totalDebuff=candidateDebuff;
- const currentStreakDays=attendancePending?streakDays:(absenceDays>=8?0:streakDays);
+ const currentStreakDays=absenceDays>=8?0:streakDays;
  return {totalDays:dates.length,streakDays:currentStreakDays,absenceDays,lastAttendanceDate,loyaltyBonus:Number((Math.floor(currentStreakDays/10)*0.05).toFixed(2)),candidateDebuff,totalDebuff,attendancePending,pendingGameDayDate:pendingGameDay?String(pendingGameDay.game_date).slice(0,10):''};
 };
 const RATING_FORMAT_OFFSETS:Record<string,number>={'2':2.00,'3':2.15,'4':2.05};
