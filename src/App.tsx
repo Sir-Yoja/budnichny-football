@@ -167,6 +167,7 @@ export default function App(){
   const [adminView,setAdminView]=useState(true);
   const showAdminView=adminVerified&&adminView;
   const [ready,setReady]=useState(false);
+  const [loadError,setLoadError]=useState('');
   const [loginOpen,setLoginOpen]=useState(false);
   const [editingPlayer,setEditingPlayer]=useState<any|null>(null);
   const [playerProfile,setPlayerProfile]=useState<any|null>(null);
@@ -213,25 +214,32 @@ export default function App(){
       const bg=w?.document?.body ? getComputedStyle(w.document.body).backgroundImage : '';
       if(bg && bg!=='none') setLegacyBackground(bg);
     }catch{}
-    let apiLeague:any=null;
+    let apiLeague:any;
     try{
       const response=await fetch('/api/league',{credentials:'same-origin',cache:'no-store'});
-      if(response.ok)apiLeague=await response.json();
-    }catch(error){console.warn('API лиги временно недоступен, используем резервный источник:',error);}
-    // Keep the legacy iframe engine in sync with the Beget API data.
-    if(apiLeague)w?.setLeagueDataFromApi?.(apiLeague);
-    if(!apiLeague&&w){
-      try{ await Promise.all([w.loadPlayers?.(),w.loadDays?.()]); }
-      catch(e){ console.error(e); }
+      if(!response.ok)throw new Error('Beget API ответил HTTP '+response.status+'.');
+      apiLeague=await response.json();
+      const requiredArrays=['players','game_days','teams','games','game_day_players'];
+      if(!apiLeague||requiredArrays.some(key=>!Array.isArray(apiLeague[key]))){
+        throw new Error('Beget API вернул неполный набор данных лиги.');
+      }
+      setLoadError('');
+    }catch(error){
+      console.error('Не удалось загрузить данные лиги с Beget API:',error);
+      setPlayers([]);setDays([]);setTeams([]);setGames([]);setDayPlayers([]);setPlayerAccountBadges([]);
+      setLoadError('Не удалось загрузить данные с сервера Beget. Старые данные Supabase не подставляются. Попробуй обновить страницу.');
+      setReady(true);
+      return;
     }
+    // Beget is the single source of league data. Never silently fall back to Supabase.
+    w?.setLeagueDataFromApi?.(apiLeague);
     try{ if(w && !w.__leagueIcons) w.renderPlayers?.(); }catch{}
-    const state=w?.getLeagueState?.();
-    const loadedPlayers=[...(apiLeague?.players||state?.players||w?.players||[])];
+    const loadedPlayers=[...apiLeague.players];
     setPlayers(loadedPlayers);
-    setDays([...(apiLeague?.game_days||state?.days||w?.days||[])]);
-    setTeams([...(apiLeague?.teams||state?.teams||w?.teams||[])]);
-    setGames([...(apiLeague?.games||state?.games||w?.games||[])]);
-    setDayPlayers([...(apiLeague?.game_day_players||state?.dayPlayers||w?.dayPlayers||[])]);
+    setDays([...apiLeague.game_days]);
+    setTeams([...apiLeague.teams]);
+    setGames([...apiLeague.games]);
+    setDayPlayers([...apiLeague.game_day_players]);
     setIcons({...STAT_ICONS,...((w?.__leagueIcons||{}) as Record<string,string>)});
     // Core league data is ready; secondary account/effect requests must not block the public page.
     setReady(true);
@@ -242,9 +250,9 @@ export default function App(){
     }catch(error){console.warn('Не удалось загрузить отметки аккаунтов игроков:',error);}
     try{
       // Attendance calculations stay in the client, but all writes go through the Beget API.
-      const attendanceDays=apiLeague?.game_day_players||state?.dayPlayers||w?.dayPlayers||[];
-      const attendanceGameDays=apiLeague?.game_days||state?.days||w?.days||[];
-      const attendanceGames=apiLeague?.games||state?.games||w?.games||[];
+      const attendanceDays=apiLeague.game_day_players;
+      const attendanceGameDays=apiLeague.game_days;
+      const attendanceGames=apiLeague.games;
       for(const player of loadedPlayers){
         // Protected administrator accounts are excluded locally; the API independently blocks edits.
         if(isProtectedAdminPlayer(player,loadedBadges)){
@@ -794,6 +802,10 @@ export default function App(){
     </header>
 
     <main className="content">
+      {loadError&&<div role="alert" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,margin:'12px 0',padding:'12px 14px',border:'1px solid rgba(255,120,80,.4)',borderRadius:12,background:'rgba(120,40,25,.18)',color:'#ffd8cf'}}>
+        <span>{loadError}</span>
+        <button type="button" onClick={()=>void refresh()} style={{flexShrink:0,padding:'8px 12px',border:'1px solid currentColor',borderRadius:8,background:'transparent',color:'inherit',cursor:'pointer'}}>Повторить</button>
+      </div>}
       {tab==='home' && <Home days={days} teams={teams} dayPlayers={dayPlayers} games={games} onOpen={openDay} ready={ready}/>} 
       {tab==='rating' && <Rating rows={rating} icons={icons} playerBadges={playerAccountBadges} isAdmin={showAdminView} sort={ratingSort} setSort={setRatingSort} onPlayer={openProfile} days={days} teams={teams} games={games} dayPlayers={dayPlayers}/>}
       {tab==='account' && <AccountPage session={session} adminVerified={adminVerified} onLogout={logout} players={players} days={days} games={games} teams={teams} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onLoginSocial={async(provider)=>{const w=await waitForEngine();const result=await w.sb!.auth.signInWithOAuth({provider:provider as any,options:{redirectTo:window.location.origin+window.location.pathname,skipBrowserRedirect:true}});if(result.error)throw result.error;const authUrl=result.data?.url;if(!authUrl)throw new Error('Supabase не вернул ссылку для входа через Telegram.');window.location.assign(authUrl);}} onAdminLogin={()=>setLoginOpen(true)} onRefresh={refresh}/>} 
