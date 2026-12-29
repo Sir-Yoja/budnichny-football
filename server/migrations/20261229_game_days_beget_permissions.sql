@@ -22,4 +22,23 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 GRANT USAGE, SELECT
   ON SEQUENCE public.game_days_id_seq TO bf_app;
 
+-- The game-day editor writes all parts of a day through the trusted Beget API.
+-- Make table and identity-sequence access explicit for its database role.
+GRANT SELECT, INSERT, UPDATE, DELETE
+  ON TABLE public.teams, public.games, public.game_day_players, public.game_player_stats
+  TO bf_app;
+
+DO $
+DECLARE
+  v_table text;
+  v_sequence text;
+BEGIN
+  FOREACH v_table IN ARRAY ARRAY['teams','games','game_day_players','game_player_stats'] LOOP
+    v_sequence := pg_get_serial_sequence(format('%I.%I','public',v_table),'id');
+    IF v_sequence IS NOT NULL THEN
+      EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO bf_app',v_sequence);
+    END IF;
+  END LOOP;
+END $;
+
 COMMIT;
