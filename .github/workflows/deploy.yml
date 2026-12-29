@@ -225,6 +225,7 @@ jobs:
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261230_owner_player_account_relink.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261230_clear_admin_action_history.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261229_game_days_beget_permissions.sql
+            sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261230_game_day_attendance_completion.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE bf_app; INSERT INTO public.game_days(game_date,game_time,place,notes) VALUES (make_date(2999,12,31),make_time(20,30,0),chr(95)||chr(66)||chr(70)||chr(95)||chr(80)||chr(69)||chr(82)||chr(77)||chr(73)||chr(83)||chr(83)||chr(73)||chr(79)||chr(78)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84),NULL); ROLLBACK;"
             echo "Testing complete game-day writes as bf_app; all test rows are rolled back."
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE bf_app; DO \$\$
@@ -232,12 +233,18 @@ jobs:
           BEGIN
             INSERT INTO public.players(name,position,is_goalkeeper,debuff_enabled,debuff_amount) VALUES (chr(95)||chr(66)||chr(70)||chr(95)||chr(80)||chr(76)||chr(65)||chr(89)||chr(69)||chr(82)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84),NULL,false,true,0.16) RETURNING id INTO v_player;
             INSERT INTO public.game_days(game_date,game_time,place,notes) VALUES (make_date(2999,12,30),make_time(20,30,0),chr(95)||chr(66)||chr(70)||chr(95)||chr(70)||chr(73)||chr(76)||chr(76)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84),NULL) RETURNING id INTO v_day;
+            IF (SELECT attendance_entry_complete FROM public.game_days WHERE id=v_day) IS DISTINCT FROM false THEN
+              RAISE EXCEPTION USING MESSAGE='new_game_day_must_start_pending';
+            END IF;
             INSERT INTO public.teams(game_day_id,name,color,sort_order) VALUES (v_day,chr(95)||chr(66)||chr(70)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84)||chr(95)||chr(65),chr(35)||chr(49)||chr(49)||chr(50)||chr(50)||chr(51)||chr(51),1) RETURNING id INTO v_team_a;
             INSERT INTO public.teams(game_day_id,name,color,sort_order) VALUES (v_day,chr(95)||chr(66)||chr(70)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84)||chr(95)||chr(66),chr(35)||chr(52)||chr(52)||chr(53)||chr(53)||chr(54)||chr(54),2) RETURNING id INTO v_team_b;
             INSERT INTO public.games(game_day_id,team_a_id,team_b_id,score_a,score_b,game_order) VALUES (v_day,v_team_a,v_team_b,0,0,1) RETURNING id INTO v_game;
             INSERT INTO public.game_day_players(game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper) VALUES (v_day,v_player,v_team_a,3,2,0,0,0,false) ON CONFLICT(game_day_id,player_id) DO UPDATE SET goals=EXCLUDED.goals,assists=EXCLUDED.assists;
             INSERT INTO public.game_player_stats(game_id,game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper) VALUES (v_game,v_day,v_player,v_team_a,2,1,0,0,0,false) ON CONFLICT(game_id,player_id) DO UPDATE SET goals=EXCLUDED.goals,assists=EXCLUDED.assists;
-            UPDATE public.game_days SET game_time=game_time WHERE id=v_day;
+            UPDATE public.game_days SET game_time=game_time,attendance_entry_complete=true WHERE id=v_day;
+            IF (SELECT attendance_entry_complete FROM public.game_days WHERE id=v_day) IS DISTINCT FROM true THEN
+              RAISE EXCEPTION USING MESSAGE='game_day_completion_flag_must_persist';
+            END IF;
             UPDATE public.teams SET name=name WHERE id=v_team_a;
             UPDATE public.games SET score_a=score_a WHERE id=v_game;
             UPDATE public.game_day_players SET goals=goals WHERE game_day_id=v_day AND player_id=v_player;
