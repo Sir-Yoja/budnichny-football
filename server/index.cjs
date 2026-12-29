@@ -595,7 +595,10 @@ app.get('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
 app.get('/api/admin/users/:id/auth-details', requireAuth, requireAdmin, async (req, res) => {
   try {
     const result = await db.query(`
-      SELECT u.id AS user_id, u.email, u.created_at,
+      SELECT u.id AS user_id,
+             COALESCE(admin.email,u.email) AS email,
+             u.email AS auth_email,
+             u.created_at,
              CASE WHEN EXISTS (
                SELECT 1 FROM auth.identities i
                WHERE i.user_id = u.id AND i.provider = 'custom:telegram'
@@ -611,6 +614,8 @@ app.get('/api/admin/users/:id/auth-details', requireAuth, requireAdmin, async (r
                WHERE i.user_id = u.id AND i.provider = 'custom:telegram'
                LIMIT 1) AS telegram_id
       FROM auth.users u
+      LEFT JOIN public.admin_users admin
+        ON admin.linked_auth_user_id=u.id AND admin.is_active=true
       WHERE u.id = $1::uuid
       LIMIT 1
     `, [req.params.id]);
