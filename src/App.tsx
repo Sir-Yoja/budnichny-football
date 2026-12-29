@@ -1108,7 +1108,6 @@ function AccountRequestsAdmin({engine,players,onRefresh}:{engine:any;players:any
  };
  return <div className="account-links-page">
   <div className="admin-header account-links-header"><div><div className="eyebrow">АККАУНТЫ</div><h1>Приглашения и привязки</h1><p>Управление приглашениями и подтверждение связи аккаунтов игроков.</p></div><div className="account-links-pending"><strong>{rows.length}</strong><span>Ожидают проверки</span></div></div>
-  <AdminUsersDirectory engine={engine}/>
   <section className="invitation-builder" aria-labelledby="invitation-builder-title">
    <div className="invitation-builder-heading">
     <div><span className="account-links-step">01 · ПРИГЛАШЕНИЕ</span><h2 id="invitation-builder-title">Создать код доступа</h2><p>Выбери число активаций и срок действия. Код появится сразу после создания.</p></div>
