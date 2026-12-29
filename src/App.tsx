@@ -65,13 +65,17 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
  }).filter(Boolean))).sort();
  const dayDistance=(from:string,to:string)=>Math.floor((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000);
 
- const previousDates=dates.filter(date=>date<DEBUFF_START_DATE),activeDates=dates.filter(date=>date>=DEBUFF_START_DATE);
- let streakDays=previousDates.length,lastAttendanceDate=previousDates[previousDates.length-1]||'';
- if(activeDates.length){
-  const firstDate=activeDates[0];if(effectiveGap(DEBUFF_START_DATE,firstDate)>=8)streakDays=0;
-  lastAttendanceDate='';
-  activeDates.forEach(date=>{if(lastAttendanceDate&&effectiveGap(lastAttendanceDate,date)>=8)streakDays=0;streakDays+=1;lastAttendanceDate=date;});
- }
+ // Count the loyalty streak across the full attendance history. A gap of
+ // 8 or more effective calendar days breaks the streak, including before
+ // the debuff rollout date. Cancelled days are excluded where recorded.
+ let streakDays=0,lastAttendanceDate='';
+ dates.forEach(date=>{
+  if(lastAttendanceDate&&effectiveGap(lastAttendanceDate,date)>=8)streakDays=0;
+  streakDays+=1;
+  lastAttendanceDate=date;
+ });
+ // The debuff clock starts on 2026-11-01; historical attendance before that
+ // date can maintain the buff history, but does not move the debuff anchor.
  const absenceAnchor=lastAttendanceDate>=DEBUFF_START_DATE?lastAttendanceDate:DEBUFF_START_DATE;
  const absenceDays=Math.max(0,effectiveGap(absenceAnchor,today));
  // Debuff reflects only the current uninterrupted absence period.
