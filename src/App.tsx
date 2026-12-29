@@ -862,9 +862,26 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
       const unique=uniqueEntriesByGameDay(entries);
       const sum=(key:string)=>unique.reduce((total:number,entry:any)=>total+(Number(entry[key])||0),0);
       const dayRatings=unique.map((entry:any)=>calculateDailyRating(entry,[row.p],games,teams,days));
-      const rating=dayRatings.length?Math.round((dayRatings.reduce((x:number,y:number)=>x+y,0)/dayRatings.length)*100)/100:0;
+      const periodBaseRating=dayRatings.length?Math.round((dayRatings.reduce((x:number,y:number)=>x+y,0)/dayRatings.length)*100)/100:0;
+      // Attendance loyalty is a season-wide modifier, not a period statistic.
+      // Keep calculating the streak from every saved game day even when the table
+      // is filtered to 7/30/custom days, so the buff and its star never disappear.
+      const allAttendanceRows=dayPlayers.filter((entry:any)=>String(entry.player_id)===String(row.p.id));
+      const effects=getAttendanceEffects(allAttendanceRows,days,games,undefined,row.p.cancelled_absence_dates);
+      const protectedAdmin=isProtectedAdminPlayer(row.p,playerBadges);
+      const absenceDebuff=!protectedAdmin&&row.p.debuff_enabled
+        ?Number(row.p.debuff_amount)||effects.totalDebuff:0;
+      const adjustedRating=periodBaseRating+effects.loyaltyBonus-absenceDebuff;
+      const rating=Number((isOwnerPlayer(row.p)?Math.max(7,adjustedRating):adjustedRating).toFixed(2));
       const goals=sum('goals'),assists=sum('assists');
-      return {...row,s:{...row.s,days:unique.length,goals,assists,gp:goals+assists,saves:sum('saves'),conceded:sum('conceded'),ownGoals:sum('own_goals'),rating,loyaltyBonus:0,absenceDebuff:0}};
+      return {...row,s:{
+        ...row.s,days:unique.length,goals,assists,gp:goals+assists,
+        saves:sum('saves'),conceded:sum('conceded'),ownGoals:sum('own_goals'),
+        rating,loyaltyBonus:effects.loyaltyBonus,absenceDebuff,
+        absenceDays:effects.absenceDays,
+        candidateDebuff:protectedAdmin?0:effects.candidateDebuff,
+        streakDays:effects.streakDays
+      }};
     });
   },[rows,periodFilter,dateFrom,dateTo,dayPlayers,days,teams,games]);
   const items=[...scopedRows].sort((a,b)=>{
@@ -903,7 +920,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
     </div>
     {list.map((x,i)=><button className={`rating-row rating-row-11${periodFilter==='all'&&showRank&&isAdmin&&!x.p.debuff_enabled&&x.s.candidateDebuff>0?' rating-row-debuff-candidate':''}`} key={x.p.id} onClick={()=>onPlayer(x.p.id)}>
       <span className="rank">{showRank?i+1:'—'}</span>
-      <span className="player-name"><span><span className="player-name-text">{x.p.name}</span>{(()=>{const badge:any=badgesByPlayer.get(String(x.p.id));return <span className="player-account-badges">{badge?.is_admin&&<span className="player-account-alpha-omega" title="Администратор лиги — Альфа и Омега" aria-label="Администратор лиги — Альфа и Омега">ΑΩ</span>}{(badge?.auth_provider==='telegram'||badge?.auth_provider==='email')&&!badge?.is_admin&&<span className="player-account-telegram" title="Пользователь авторизован" aria-label="Пользователь авторизован"><Zap size={14} strokeWidth={3}/></span>}</span>})()}{x.s.absenceDebuff<=0&&x.s.loyaltyBonus>0&&<span title={`Баф за непрерывную серию посещений: +${x.s.loyaltyBonus.toFixed(2)}`} aria-label="Баф за лояльность" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#e6b85c',fontSize:14,lineHeight:1,verticalAlign:'middle',textShadow:'0 0 7px rgba(222,164,62,.35)'}}>✦</span>}{x.s.absenceDebuff>0&&<span title={`Дебафф за отсутствие ${x.s.absenceDays} дней: −${x.s.absenceDebuff.toFixed(2)}`} aria-label="Дебафф за отсутствие" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#df8b79',fontSize:12,lineHeight:1,verticalAlign:'middle'}}>▼</span>}</span><small>{x.p.position||'Игрок'}{x.p.is_goalkeeper?' · Вратарь':''}</small></span>
+      <span className="player-name"><span><span className="player-name-text">{x.p.name}</span>{(()=>{const badge:any=badgesByPlayer.get(String(x.p.id));return <span className="player-account-badges">{badge?.is_admin&&<span className="player-account-alpha-omega" title="Администратор лиги — Альфа и Омега" aria-label="Администратор лиги — Альфа и Омега">ΑΩ</span>}{(badge?.auth_provider==='telegram'||badge?.auth_provider==='email')&&!badge?.is_admin&&<span className="player-account-telegram" title="Пользователь авторизован" aria-label="Пользователь авторизован"><Zap size={14} strokeWidth={3}/></span>}</span>})()}{x.s.loyaltyBonus>0&&<span title={`Баф за непрерывную серию посещений: +${x.s.loyaltyBonus.toFixed(2)} к рейтингу`} aria-label="Баф за лояльность" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#f0c45e',fontSize:15,fontWeight:900,lineHeight:1,verticalAlign:'middle',textShadow:'0 0 8px rgba(240,190,75,.55)'}}>★</span>}{x.s.absenceDebuff>0&&<span title={`Дебафф за отсутствие ${x.s.absenceDays} дней: −${x.s.absenceDebuff.toFixed(2)}`} aria-label="Дебафф за отсутствие" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#df8b79',fontSize:12,lineHeight:1,verticalAlign:'middle'}}>▼</span>}</span><small>{x.p.position||'Игрок'}{x.p.is_goalkeeper?' · Вратарь':''}</small></span>
       <span>{x.p.position||'Игрок'}</span>
       <span>{x.s.days}</span><span>{x.s.goals}</span><span>{x.s.assists}</span><strong>{x.s.gp}</strong>
       <span>{x.s.saves}</span><span>{x.s.conceded}</span><span>{x.s.ownGoals}</span><b className="rating-value">{x.s.days?Number(x.s.rating).toFixed(2):'—'}</b>
