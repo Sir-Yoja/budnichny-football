@@ -61,7 +61,7 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
  const dates=Array.from(new Set(rosterRows.filter(row=>row?.game_day_id!==null&&row?.game_day_id!==undefined).map(row=>{
   const day=days.find((item:any)=>String(item.id)===String(row.game_day_id));
   const date=String(day?.game_date||'').slice(0,10);
-  return date&&date<=today&&games.some((game:any)=>String(game.game_day_id)===String(row.game_day_id))?date:'';
+  return date&&date<=today&&day?.attendance_entry_complete!==false&&games.some((game:any)=>String(game.game_day_id)===String(row.game_day_id))?date:'';
  }).filter(Boolean))).sort();
  const dayDistance=(from:string,to:string)=>Math.floor((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000);
 
@@ -77,13 +77,22 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
  // The debuff clock starts on 2026-11-01; historical attendance before that
  // date can maintain the buff history, but does not move the debuff anchor.
  const absenceAnchor=lastAttendanceDate>=DEBUFF_START_DATE?lastAttendanceDate:DEBUFF_START_DATE;
+ // A game day created in the system but not yet saved as complete means the
+ // administrator may still be entering attendance. Do not treat that gap as absence.
+ const pendingGameDay=(days||[])
+  .filter((day:any)=>{
+   const date=String(day?.game_date||'').slice(0,10);
+   return day?.attendance_entry_complete===false&&date&&date<=today&&date>=absenceAnchor;
+  })
+  .sort((a:any,b:any)=>String(a.game_date).localeCompare(String(b.game_date)))[0]||null;
+ const attendancePending=!!pendingGameDay;
  const absenceDays=Math.max(0,effectiveGap(absenceAnchor,today));
- // Debuff reflects only the current uninterrupted absence period.
- // A recorded attendance resets it; previous absence periods are not accumulated.
- const candidateDebuff=dates.length>0&&absenceDays>=8?Number((Math.floor(absenceDays/8)*0.08).toFixed(2)):0;
+ // Debuff reflects only the current uninterrupted absence period, and only
+ // after every recorded game day in that interval has been completed.
+ const candidateDebuff=!attendancePending&&dates.length>0&&absenceDays>=8?Number((Math.floor(absenceDays/8)*0.08).toFixed(2)):0;
  const totalDebuff=candidateDebuff;
- const currentStreakDays=absenceDays>=8?0:streakDays;
- return {totalDays:dates.length,streakDays:currentStreakDays,absenceDays,lastAttendanceDate,loyaltyBonus:Number((Math.floor(currentStreakDays/10)*0.05).toFixed(2)),candidateDebuff,totalDebuff};
+ const currentStreakDays=attendancePending?streakDays:(absenceDays>=8?0:streakDays);
+ return {totalDays:dates.length,streakDays:currentStreakDays,absenceDays,lastAttendanceDate,loyaltyBonus:Number((Math.floor(currentStreakDays/10)*0.05).toFixed(2)),candidateDebuff,totalDebuff,attendancePending,pendingGameDayDate:pendingGameDay?String(pendingGameDay.game_date).slice(0,10):''};
 };
 const RATING_FORMAT_OFFSETS:Record<string,number>={'2':2.00,'3':2.15,'4':2.05};
 const GOALKEEPER_FORMAT_OFFSETS:Record<string,number>={'2':0,'3':0.2,'4':0.1};
@@ -292,6 +301,8 @@ export default function App(){
             attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),
             attendanceGameDays,attendanceGames,undefined,player.cancelled_absence_dates
           );
+          // Keep the current amount unchanged until a pending game day is fully entered.
+          if(effects.attendancePending)continue;
           if(effects.candidateDebuff<=0){
             await apiPatch('/api/admin/players/'+player.id+'/debuff',{enabled:false,amount:0});
             player.debuff_enabled=false;
@@ -1708,13 +1719,15 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,is
       {isAdmin&&!isProtectedAdmin&&<div className="admin-debuff-control"><div><strong>Техническая отмена игрового дня</strong><small>{cancelledToday?'Сегодняшний день исключён из расчёта отсутствия и серии посещений':'Отметка снимет один день из расчёта отсутствия, не обнуляя накопленные игровые дни'}</small></div><button type="button" className={cancelledToday?'admin-debuff-toggle active':'admin-debuff-toggle'} disabled={cancelledBusy} aria-pressed={cancelledToday} onClick={toggleCancelledDay}>{cancelledBusy?'СОХРАНЯЮ…':cancelledToday?'СНЯТЬ ОТМЕТКУ':'ДЕНЬ ОТМЕНЁН'}</button>{cancelledError&&<div className="admin-debuff-error">{cancelledError}</div>}</div>}
       {isProtectedAdmin&&<div className="admin-debuff-control"><div><strong>Администратор</strong><small>Дебафф не применяется — аккаунт исключён из условий неактивности</small></div></div>}
       {isAdmin&&playedDays>=3&&!isProtectedAdmin&&<div className="admin-debuff-control">
-        <div><strong>Ручное управление дебаффом</strong><small>{player.debuff_enabled
-          ? `Начисляется · −${absenceDebuff.toFixed(2)} уже учтено в рейтинге`
-          : absenceDebuff>0
-            ? `Отключён · накопленный штраф −${absenceDebuff.toFixed(2)} сохранён`
-            : effects.candidateDebuff>0
-              ? `Отключён · потенциальный штраф −${effects.candidateDebuff.toFixed(2)} не начисляется`
-              : 'Дебафф выключен'}</small></div>
+        <div><strong>Ручное управление дебаффом</strong><small>{effects.attendancePending
+          ? `Ожидается заполнение игрового дня · ${formatDate(effects.pendingGameDayDate)}. Новое начисление приостановлено.`
+          : player.debuff_enabled
+            ? `Начисляется · −${absenceDebuff.toFixed(2)} уже учтено в рейтинге`
+            : absenceDebuff>0
+              ? `Отключён · накопленный штраф −${absenceDebuff.toFixed(2)} сохранён`
+              : effects.candidateDebuff>0
+                ? `Отключён · потенциальный штраф −${effects.candidateDebuff.toFixed(2)} не начисляется`
+                : 'Дебафф выключен'}</small></div>
         <button type="button" className={player.debuff_enabled?'admin-debuff-toggle active':'admin-debuff-toggle'} disabled={debuffBusy||(!player.debuff_enabled&&absenceDebuff<=0&&effects.candidateDebuff<=0)} aria-pressed={!!player.debuff_enabled} onClick={toggleDebuff}>{debuffBusy?'СОХРАНЯЮ…':player.debuff_enabled?'ВЫКЛЮЧИТЬ ДЕБАФФ':'ВКЛЮЧИТЬ ДЕБАФФ'}</button>
         {debuffError&&<div className="admin-debuff-error">{debuffError}</div>}
       </div>}
