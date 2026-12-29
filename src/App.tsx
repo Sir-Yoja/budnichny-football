@@ -1307,10 +1307,9 @@ function CreateGameDayModal({onClose,onSaved}:{onClose:()=>void;onSaved:(day:any
       if(!result?.id)throw new Error('Beget API не вернул созданный игровой день.');
       await onSaved(result);
       onClose();
-      onClose();
     }catch(e:any){
       console.error('Ошибка создания игрового дня:',e);
-      const message=e?.message||e?.details||e?.hint||'Неизвестная ошибка Supabase.';
+      const message=e?.message||e?.details||e?.hint||'Неизвестная ошибка Beget API.';
       setError(`Не удалось создать игровой день: ${message}`);
     }finally{setSaving(false);}
   };
@@ -1428,6 +1427,8 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,onClose,o
     if(dayStatsChanged){
       if(!window.confirm('Ты изменяешь итоговую статистику игрового дня. Поматчевые записи этого дня будут удалены, чтобы не смешивать два источника статистики. Продолжить?'))return;
       clearMatchDetails=true;
+    }else if(scoresChanged){
+      if(!window.confirm('Ты изменяешь счёт, состав или список матчей. Поматчевая статистика затронутых матчей будет очищена, чтобы её можно было заполнить заново. Продолжить?'))return;
     }
     if(imageFile&&(!['image/jpeg','image/png','image/webp','image/gif'].includes(imageFile.type)||imageFile.size>8*1024*1024)){
       setError('Для изображения поддерживаются JPG, PNG, WEBP или GIF размером до 8 МБ.');return;
