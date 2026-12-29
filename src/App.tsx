@@ -1474,6 +1474,13 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,onClose,o
       }else if(removeImage&&currentImagePath){
         await apiRequest('/api/admin/game-days/'+dayId+'/image',{method:'DELETE',body:JSON.stringify({image_path:currentImagePath})});
       }
+      // If every remaining match has complete player stats, rebuild daily totals
+      // from those matches. This also repairs stale totals left by older deletions.
+      try{
+        await apiPost('/api/admin/game-days/'+dayId+'/sync-stats',{});
+      }catch(syncError){
+        console.warn('Не удалось дополнительно пересчитать итоги игрового дня:',syncError);
+      }
       await onSaved();
       setSaving(false);onClose();
     }catch(e:any){
