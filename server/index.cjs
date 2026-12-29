@@ -1242,6 +1242,38 @@ app.delete('/api/admin/match-players/:id', requireAuth, requireAdmin, async (req
 });
 
 // Atomic replacement of a complete game day: teams, games and daily roster/statistics.
+async function getClearedMatchTotals(client, dayId, gameIds) {
+  if (!Array.isArray(gameIds) || !gameIds.length) return [];
+  const result = await client.query(`
+    SELECT player_id,
+      COALESCE(SUM(goals),0)::integer AS goals,
+      COALESCE(SUM(assists),0)::integer AS assists,
+      COALESCE(SUM(conceded),0)::integer AS conceded,
+      COALESCE(SUM(own_goals),0)::integer AS own_goals,
+      COALESCE(SUM(saves),0)::integer AS saves
+    FROM public.game_player_stats
+    WHERE game_day_id=$1 AND game_id=ANY($2::bigint[])
+    GROUP BY player_id
+  `, [dayId, gameIds]);
+  return result.rows;
+}
+
+async function subtractClearedMatchTotalsFromDayRoster(client, dayId, rows) {
+  for (const row of rows || []) {
+    await client.query(`
+      UPDATE public.game_day_players SET
+        goals=GREATEST(0,COALESCE(goals,0)-$3),
+        assists=GREATEST(0,COALESCE(assists,0)-$4),
+        conceded=GREATEST(0,COALESCE(conceded,0)-$5),
+        own_goals=GREATEST(0,COALESCE(own_goals,0)-$6),
+        saves=GREATEST(0,COALESCE(saves,0)-$7)
+      WHERE game_day_id=$1 AND player_id=$2
+    `, [dayId, Number(row.player_id), Number(row.goals||0), Number(row.assists||0),
+         Number(row.conceded||0), Number(row.own_goals||0), Number(row.saves||0)]);
+  }
+  return (rows || []).length;
+}
+
 app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (req, res) => {
   const dayId = Number(req.params.id);
   const body = req.body || {};
@@ -1340,6 +1372,12 @@ app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (r
     }
     const removedGameIds=existingGames.rows.map(x=>Number(x.id)).filter(id=>!keptGameIds.has(id));
     const affectedStatGameIds=[...new Set([...removedGameIds,...(clear_changed_game_stats?[...changedGameIds]:[])])];
+    // Capture the contribution of every match whose detailed stats are about
+    // to be cleared. The day-level rows are also the source for player ratings,
+    // so they must lose exactly those contributions when a match is removed or reset.
+    const clearedMatchTotals = clear_match_details
+      ? []
+      : await getClearedMatchTotals(client, dayId, affectedStatGameIds);
     if (clear_match_details) {
       await client.query('DELETE FROM public.game_player_stats WHERE game_day_id=$1',[dayId]);
     } else if (affectedStatGameIds.length) {
@@ -1368,6 +1406,7 @@ app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (r
       'DELETE FROM public.game_day_players WHERE game_day_id=$1 AND NOT (player_id=ANY($2::bigint[]))',
       [dayId,[...selectedPlayers]]
     );
+    const dayPlayersAdjusted = await subtractClearedMatchTotalsFromDayRoster(client, dayId, clearedMatchTotals);
     const keptTeamIds=[...teamMap.values()];
     await client.query(
       'DELETE FROM public.teams WHERE game_day_id=$1 AND NOT (id=ANY($2::bigint[]))',
@@ -1380,7 +1419,8 @@ app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (r
     await client.query('COMMIT');
     res.json({ success:true, game_day_id:dayId, teams_saved:teamMap.size,
       games_saved:keptGameIds.size, players_saved:selectedPlayers.size,
-      removed_games:removedGameIds.length, cleared_match_details:clear_match_details });
+      removed_games:removedGameIds.length, cleared_match_details:clear_match_details,
+      day_players_adjusted:dayPlayersAdjusted });
   } catch (error) {
     await client.query('ROLLBACK');
     console.error('Complete game day save failed:',error.message);
@@ -1576,10 +1616,14 @@ app.delete('/api/admin/games/:id', requireAuth, requireAdmin, async (req,res)=>{
     await client.query('BEGIN');
     const exists=await client.query('SELECT id FROM public.games WHERE id=$1 FOR UPDATE',[id]);
     if(!exists.rows.length){await client.query('ROLLBACK');return res.status(404).json({error:'game_not_found'});}
+    const dayResult=await client.query('SELECT game_day_id FROM public.games WHERE id=$1',[id]);
+    const dayId=Number(dayResult.rows[0].game_day_id);
+    const clearedTotals=await getClearedMatchTotals(client,dayId,[id]);
     await client.query('DELETE FROM public.game_player_stats WHERE game_id=$1',[id]);
+    const dayPlayersAdjusted=await subtractClearedMatchTotalsFromDayRoster(client,dayId,clearedTotals);
     await client.query('DELETE FROM public.games WHERE id=$1',[id]);
     await client.query('COMMIT');
-    res.json({success:true,id});
+    res.json({success:true,id,day_players_adjusted:dayPlayersAdjusted});
   }catch(error){
     await client.query('ROLLBACK');
     console.error('Game deletion failed:',error.message);
