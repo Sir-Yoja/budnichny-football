@@ -1566,11 +1566,26 @@ app.delete('/api/admin/players/:id', requireAuth, requireAdmin, async (req,res)=
 });
 
 app.post('/api/admin/debuff/disable-all', requireAuth, requireAdmin, async (req,res)=>{
+  const requested=Array.isArray(req.body?.players)?req.body.players:null;
+  if(!requested||requested.length>1000||requested.some(item=>
+    !item||!Number.isSafeInteger(Number(item.id))||Number(item.id)<=0||
+    !Number.isFinite(Number(item.amount))||Number(item.amount)<0||Number(item.amount)>10
+  )){
+    return res.status(400).json({error:'invalid_bulk_debuff_payload'});
+  }
+  const ids=requested.map(item=>Number(item.id));
+  if(new Set(ids).size!==ids.length){
+    return res.status(400).json({error:'duplicate_player_ids'});
+  }
+  const amounts=requested.map(item=>Number(Number(item.amount).toFixed(2)));
   try{
     const result=await db.query(`
       UPDATE public.players AS player
-      SET debuff_enabled=false, debuff_amount=0
-      WHERE (COALESCE(player.debuff_enabled,false)=true OR COALESCE(player.debuff_amount,0)<>0)
+      SET debuff_enabled=false,
+          debuff_amount=requested.debuff_amount
+      FROM unnest($1::bigint[],$2::numeric[]) AS requested(id,debuff_amount)
+      WHERE player.id=requested.id
+        AND player.debuff_enabled=true
         -- The owner/admin card is protected from the debuff system.
         AND player.id<>7
         AND NOT EXISTS (
@@ -1581,17 +1596,17 @@ app.post('/api/admin/debuff/disable-all', requireAuth, requireAdmin, async (req,
            AND admin.is_active=true
           WHERE profile.linked_player_id=player.id
         )
-      RETURNING player.id
-    `);
+      RETURNING player.id,player.debuff_amount
+    `,[ids,amounts]);
     res.setHeader('Cache-Control','no-store');
     res.json({
       success:true,
       updated_count:result.rowCount||0,
-      updated_player_ids:result.rows.map(row=>Number(row.id))
+      updated_players:result.rows.map(row=>({id:Number(row.id),debuff_amount:Number(row.debuff_amount)||0}))
     });
   }catch(error){
     console.error('Bulk debuff disable failed:',error.message);
-    res.status(500).json({error:'bulk_debuff_disable_failed',message:'Не удалось отключить дебафф всем игрокам.'});
+    res.status(500).json({error:'bulk_debuff_disable_failed',message:'Не удалось отключить дальнейшее начисление дебаффа.'});
   }
 });
 
