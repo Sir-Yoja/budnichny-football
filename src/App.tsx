@@ -283,7 +283,7 @@ export default function App(){
       const local=await apiRequest('/api/admin-auth/session');
       if(local?.authenticated&&local?.user){
         const user=local.user;
-        setSession({user:{id:user.user_id||user.id,email:user.username||user.email,app_metadata:{providers:user.providers||[]},user_metadata:{}}});
+        setSession({user:{id:user.user_id||user.id,email:user.email||user.username,app_metadata:{providers:user.providers||[]},user_metadata:{}}});
         const allowed=local?.verified===true;
         setAdminVerified(allowed);
         const legacyButton=w?.document?.getElementById('heroAdminBtn');
