@@ -223,6 +223,7 @@ jobs:
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261229_admin_owner_player_link.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261229_global_player_account_relink_reset.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261230_owner_player_account_relink.sql
+            sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261230_clear_admin_action_history.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261229_game_days_beget_permissions.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE bf_app; INSERT INTO public.game_days(game_date,game_time,place,notes) VALUES (make_date(2999,12,31),make_time(20,30,0),chr(95)||chr(66)||chr(70)||chr(95)||chr(80)||chr(69)||chr(82)||chr(77)||chr(73)||chr(83)||chr(83)||chr(73)||chr(79)||chr(78)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84),NULL); ROLLBACK;"
             echo "Testing complete game-day writes as bf_app; all test rows are rolled back."
