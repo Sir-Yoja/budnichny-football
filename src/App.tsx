@@ -1287,7 +1287,7 @@ function PlayersAdmin({players,onAdd,onEdit,onDelete,onDisableAllDebuffs,bulkDeb
     <button className="primary-btn" onClick={onAdd}><Plus/> Добавить игрока</button>
    </div>
   </div>
-  <p style={{margin:'-10px 0 16px',fontSize:12,color:'#95a9b7'}}>Снимает действующие штрафы у всех игроков. Баф, рейтинг до применения штрафа, статистика и посещаемость не удаляются.</p>
+  <p style={{margin:'-10px 0 16px',fontSize:12,color:'#95a9b7'}}>Останавливает дальнейшее начисление штрафа. Уже накопленный дебафф остаётся вычтенным из рейтинга; баф, статистика и посещаемость не меняются.</p>
   <div className="admin-list">{players.map(p=><div className="admin-player" key={p.id}><div className="avatar">{p.name?.slice(0,1)||'?'}</div><div className="ap-main"><b>{p.name}</b><small>{p.position||'Позиция не указана'}{p.is_goalkeeper?' · Вратарь':''}</small></div><button className="icon-btn" onClick={()=>onEdit(p)}><Pencil/></button><button className="icon-btn danger-icon" onClick={()=>onDelete(p.id)}><Trash2/></button></div>)}</div>
  </>;
 }
