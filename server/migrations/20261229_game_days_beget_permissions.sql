@@ -25,7 +25,7 @@ GRANT USAGE, SELECT
 -- The game-day editor writes all parts of a day through the trusted Beget API.
 -- Make table and identity-sequence access explicit for its database role.
 GRANT SELECT, INSERT, UPDATE, DELETE
-  ON TABLE public.teams, public.games, public.game_day_players, public.game_player_stats
+  ON TABLE public.players, public.teams, public.games, public.game_day_players, public.game_player_stats
   TO bf_app;
 
 DO $bf_game_day_sequences$
@@ -34,7 +34,7 @@ DECLARE
   v_sequence text;
   v_max_id bigint;
 BEGIN
-  FOREACH v_table IN ARRAY ARRAY['teams','games','game_day_players','game_player_stats'] LOOP
+  FOREACH v_table IN ARRAY ARRAY['players','teams','games','game_day_players','game_player_stats'] LOOP
     -- Reuse a sequence already attached to the id column; imported Beget tables
     -- may have lost the IDENTITY/SERIAL default while keeping their data.
     v_sequence := pg_get_serial_sequence(format('%I.%I','public',v_table),'id');
