@@ -739,7 +739,9 @@ export default function App(){
     const player=players.find((item:any)=>String(item.id)===String(playerId));if(!player)throw new Error('Игрок не найден.');
     if(isProtectedAdminPlayer(player,playerAccountBadges))throw new Error('Администратор полностью исключён из системы дебаффов.');
     const effects=getAttendanceEffects(dayPlayers.filter((row:any)=>String(row.player_id)===String(playerId)),days,games,undefined,player.cancelled_absence_dates);
-    const nextAmount=enabled?effects.totalDebuff:0;
+    // Disabling freezes the already-applied penalty; it must not refund rating points.
+    const storedAmount=Math.max(0,Number(player.debuff_amount)||0);
+    const nextAmount=Math.max(storedAmount,effects.totalDebuff);
     if(enabled&&nextAmount<=0)throw new Error('Игрок пока не попадает под условия дебаффа.');
     const result=await apiPatch('/api/admin/players/'+playerId,{debuff_enabled:enabled,debuff_amount:nextAmount});
     setPlayers(prev=>prev.map((item:any)=>String(item.id)===String(playerId)?{...item,...result}:item));
@@ -748,36 +750,45 @@ export default function App(){
   };
   const disableAllDebuffs=async()=>{
     if(!adminVerified)throw new Error('Массовое отключение доступно только подтверждённому администратору.');
-    const affected=players.filter((player:any)=>
-      !isProtectedAdminPlayer(player,playerAccountBadges) &&
-      (player.debuff_enabled===true || Number(player.debuff_amount||0)!==0)
-    );
+    const affected=players
+      .filter((player:any)=>!isProtectedAdminPlayer(player,playerAccountBadges)&&player.debuff_enabled===true)
+      .map((player:any)=>{
+        const effects=getAttendanceEffects(
+          dayPlayers.filter((row:any)=>String(row.player_id)===String(player.id)),
+          days,games,undefined,player.cancelled_absence_dates
+        );
+        return {
+          id:Number(player.id),
+          amount:Number(Math.max(0,Number(player.debuff_amount)||0,effects.totalDebuff).toFixed(2))
+        };
+      });
     if(!affected.length){
-      alert('Активных дебаффов нет — у всех игроков они уже выключены.');
+      alert('Активных дебаффов нет — дальнейшее начисление уже выключено у всех игроков.');
       return;
     }
     const confirmed=window.confirm(
-      'Отключить дебафф всем игрокам? Будут сняты все активные штрафы ('+affected.length+' игроков). '+
-      'Статистика, посещаемость и бафы останутся без изменений.'
+      'Остановить дальнейшее начисление дебаффа у '+affected.length+' игроков? '+
+      'Уже накопленные штрафы останутся в рейтинге. Бафы, статистика и посещаемость не изменятся.'
     );
     if(!confirmed)return;
     setBulkDebuffBusy(true);
     try{
-      const result=await apiPost('/api/admin/debuff/disable-all',{});
-      const updatedIds=new Set((result.updated_player_ids||[]).map((id:any)=>String(id)));
+      const result=await apiPost('/api/admin/debuff/disable-all',{players:affected});
+      const updatedAmounts=new Map((result.updated_players||[]).map((item:any)=>[String(item.id),Number(item.debuff_amount)||0]));
+      const updatedIds=new Set(updatedAmounts.keys());
       setPlayers(prev=>prev.map((player:any)=>
         updatedIds.has(String(player.id))
-          ?{...player,debuff_enabled:false,debuff_amount:0}
+          ?{...player,debuff_enabled:false,debuff_amount:updatedAmounts.get(String(player.id))}
           :player
       ));
       setPlayerProfile((prev:any)=>prev&&updatedIds.has(String(prev.id))
-        ?{...prev,debuff_enabled:false,debuff_amount:0}
+        ?{...prev,debuff_enabled:false,debuff_amount:updatedAmounts.get(String(prev.id))}
         :prev
       );
       const count=Number(result.updated_count)||0;
       alert(count
-        ?'Готово. Дебафф выключен у '+count+' игроков.'
-        :'Дебафф уже выключен у всех игроков.'
+        ?'Готово. Дальнейшее начисление дебаффа остановлено у '+count+' игроков. Уже накопленные штрафы сохранены.'
+        :'Дальнейшее начисление уже выключено у всех игроков.'
       );
     }catch(error:any){
       alert('Не удалось массово отключить дебафф: '+(error?.message||'ошибка API'));
@@ -825,7 +836,9 @@ export default function App(){
       :(p.is_goalkeeper?5.5:5);
     const effects=getAttendanceEffects(dailyRows,days,games,undefined,p.cancelled_absence_dates);
     const protectedAdmin=isProtectedAdminPlayer(p,playerAccountBadges);
-    const absenceDebuff=!protectedAdmin&&p.debuff_enabled?Number(p.debuff_amount)||effects.totalDebuff:0;
+    const absenceDebuff=!protectedAdmin
+      ?Math.max(0,Number(p.debuff_amount)|| (p.debuff_enabled?effects.totalDebuff:0))
+      :0;
     const adjustedRating=base+effects.loyaltyBonus-absenceDebuff;
     const s={goals,assists,gp:goals+assists,conceded,saves,ownGoals,days:dailyRows.length,baseRating:base,loyaltyBonus:effects.loyaltyBonus,absenceDebuff,absenceDays:effects.absenceDays,candidateDebuff:protectedAdmin?0:effects.candidateDebuff,streakDays:effects.streakDays,rating:Number((isOwnerPlayer(p)?Math.max(7,adjustedRating):adjustedRating).toFixed(2))};
     return {p,s};
@@ -917,8 +930,9 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
       const allAttendanceRows=dayPlayers.filter((entry:any)=>String(entry.player_id)===String(row.p.id));
       const effects=getAttendanceEffects(allAttendanceRows,days,games,undefined,row.p.cancelled_absence_dates);
       const protectedAdmin=isProtectedAdminPlayer(row.p,playerBadges);
-      const absenceDebuff=!protectedAdmin&&row.p.debuff_enabled
-        ?Number(row.p.debuff_amount)||effects.totalDebuff:0;
+      const absenceDebuff=!protectedAdmin
+        ?Math.max(0,Number(row.p.debuff_amount)|| (row.p.debuff_enabled?effects.totalDebuff:0))
+        :0;
       const adjustedRating=periodBaseRating+effects.loyaltyBonus-absenceDebuff;
       const rating=Number((isOwnerPlayer(row.p)?Math.max(7,adjustedRating):adjustedRating).toFixed(2));
       const goals=sum('goals'),assists=sum('assists');
@@ -1677,7 +1691,9 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,is
    }).sort((a,b)=>(b.d?.game_date||'').localeCompare(a.d?.game_date||''));
    const baseOverall=history.length?Math.round((history.reduce((s,x)=>s+x.rating,0)/history.length)*100)/100:(player.is_goalkeeper?5.5:5);
    const effects=getAttendanceEffects(entries,days,games,undefined,player.cancelled_absence_dates);
-   const absenceDebuff=!isProtectedAdmin&&player.debuff_enabled?Number(player.debuff_amount)||effects.totalDebuff:0;
+   const absenceDebuff=!isProtectedAdmin
+      ?Math.max(0,Number(player.debuff_amount)|| (player.debuff_enabled?effects.totalDebuff:0))
+      :0;
    const adjustedOverall=baseOverall+effects.loyaltyBonus-absenceDebuff;
    const overall=Number((isOwnerPlayer(player)?Math.max(7,adjustedOverall):adjustedOverall).toFixed(2));
    return <div className="modal-backdrop profile-backdrop">
@@ -1692,8 +1708,14 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,is
       {isAdmin&&!isProtectedAdmin&&<div className="admin-debuff-control"><div><strong>Техническая отмена игрового дня</strong><small>{cancelledToday?'Сегодняшний день исключён из расчёта отсутствия и серии посещений':'Отметка снимет один день из расчёта отсутствия, не обнуляя накопленные игровые дни'}</small></div><button type="button" className={cancelledToday?'admin-debuff-toggle active':'admin-debuff-toggle'} disabled={cancelledBusy} aria-pressed={cancelledToday} onClick={toggleCancelledDay}>{cancelledBusy?'СОХРАНЯЮ…':cancelledToday?'СНЯТЬ ОТМЕТКУ':'ДЕНЬ ОТМЕНЁН'}</button>{cancelledError&&<div className="admin-debuff-error">{cancelledError}</div>}</div>}
       {isProtectedAdmin&&<div className="admin-debuff-control"><div><strong>Администратор</strong><small>Дебафф не применяется — аккаунт исключён из условий неактивности</small></div></div>}
       {isAdmin&&playedDays>=3&&!isProtectedAdmin&&<div className="admin-debuff-control">
-        <div><strong>Ручное управление дебаффом</strong><small>{player.debuff_enabled? `Активен · −${absenceDebuff.toFixed(2)} к рейтингу` : effects.candidateDebuff>0? `Кандидат · −${effects.candidateDebuff.toFixed(2)} по текущему отсутствию` : 'Пока не попадает под условия'}</small></div>
-        <button type="button" className={player.debuff_enabled?'admin-debuff-toggle active':'admin-debuff-toggle'} disabled={debuffBusy||(!player.debuff_enabled&&effects.candidateDebuff<=0)} aria-pressed={!!player.debuff_enabled} onClick={toggleDebuff}>{debuffBusy?'СОХРАНЯЮ…':player.debuff_enabled?'ВЫКЛЮЧИТЬ ДЕБАФФ':'ВКЛЮЧИТЬ ДЕБАФФ'}</button>
+        <div><strong>Ручное управление дебаффом</strong><small>{player.debuff_enabled
+          ? `Начисляется · −${absenceDebuff.toFixed(2)} уже учтено в рейтинге`
+          : absenceDebuff>0
+            ? `Отключён · накопленный штраф −${absenceDebuff.toFixed(2)} сохранён`
+            : effects.candidateDebuff>0
+              ? `Отключён · потенциальный штраф −${effects.candidateDebuff.toFixed(2)} не начисляется`
+              : 'Дебафф выключен'}</small></div>
+        <button type="button" className={player.debuff_enabled?'admin-debuff-toggle active':'admin-debuff-toggle'} disabled={debuffBusy||(!player.debuff_enabled&&absenceDebuff<=0&&effects.candidateDebuff<=0)} aria-pressed={!!player.debuff_enabled} onClick={toggleDebuff}>{debuffBusy?'СОХРАНЯЮ…':player.debuff_enabled?'ВЫКЛЮЧИТЬ ДЕБАФФ':'ВКЛЮЧИТЬ ДЕБАФФ'}</button>
         {debuffError&&<div className="admin-debuff-error">{debuffError}</div>}
       </div>}
       <div className="profile-stat-grid">
