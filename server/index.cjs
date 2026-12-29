@@ -1675,16 +1675,21 @@ app.post('/api/admin/game-days/:id/sync-stats', requireAuth, requireAdmin, async
       for(const key of ['goals','assists','conceded','own_goals','saves'])total[key]+=Number(row[key]||0);
       total.goalkeeper=total.goalkeeper||!!row.goalkeeper;
     }
-    for(const total of totals.values()){
+    // Refresh every roster row, not only players found in the remaining
+    // match-stat rows. A player with no remaining recorded stats must be reset
+    // to zero so deleted matches cannot leave stale totals behind.
+    for(const member of roster.rows){
+      const total=totals.get(Number(member.player_id))||{
+        player_id:Number(member.player_id),team_id:Number(member.team_id),
+        goals:0,assists:0,conceded:0,own_goals:0,saves:0,goalkeeper:false
+      };
       await client.query(`
-        INSERT INTO public.game_day_players
-          (game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-        ON CONFLICT(game_day_id,player_id) DO UPDATE SET
-          team_id=EXCLUDED.team_id,goals=EXCLUDED.goals,assists=EXCLUDED.assists,
-          conceded=EXCLUDED.conceded,own_goals=EXCLUDED.own_goals,
-          saves=EXCLUDED.saves,goalkeeper=EXCLUDED.goalkeeper
-      `,[dayId,total.player_id,total.team_id,total.goals,total.assists,total.conceded,total.own_goals,total.saves,total.goalkeeper]);
+        UPDATE public.game_day_players SET
+          team_id=$3,goals=$4,assists=$5,conceded=$6,
+          own_goals=$7,saves=$8,goalkeeper=$9
+        WHERE game_day_id=$1 AND player_id=$2
+      `,[dayId,total.player_id,total.team_id,total.goals,total.assists,
+          total.conceded,total.own_goals,total.saves,total.goalkeeper]);
     }
     await client.query('COMMIT');
     res.json({synced:true,players_synced:totals.size});
