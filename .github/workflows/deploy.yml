@@ -228,7 +228,7 @@ jobs:
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE bf_app; DO \$\$
           DECLARE v_player bigint; v_day bigint; v_team_a bigint; v_team_b bigint; v_game bigint;
           BEGIN
-            SELECT MIN(id) INTO v_player FROM public.players;
+            INSERT INTO public.players(name,position,is_goalkeeper) VALUES (chr(95)||chr(66)||chr(70)||chr(95)||chr(80)||chr(76)||chr(65)||chr(89)||chr(69)||chr(82)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84),NULL,false) RETURNING id INTO v_player;
             INSERT INTO public.game_days(game_date,game_time,place,notes) VALUES (make_date(2999,12,30),make_time(20,30,0),chr(95)||chr(66)||chr(70)||chr(95)||chr(70)||chr(73)||chr(76)||chr(76)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84),NULL) RETURNING id INTO v_day;
             INSERT INTO public.teams(game_day_id,name,color,sort_order) VALUES (v_day,chr(95)||chr(66)||chr(70)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84)||chr(95)||chr(65),chr(35)||chr(49)||chr(49)||chr(50)||chr(50)||chr(51)||chr(51),1) RETURNING id INTO v_team_a;
             INSERT INTO public.teams(game_day_id,name,color,sort_order) VALUES (v_day,chr(95)||chr(66)||chr(70)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84)||chr(95)||chr(66),chr(35)||chr(52)||chr(52)||chr(53)||chr(53)||chr(54)||chr(54),2) RETURNING id INTO v_team_b;
@@ -240,11 +240,13 @@ jobs:
             UPDATE public.games SET score_a=score_a WHERE id=v_game;
             UPDATE public.game_day_players SET goals=goals WHERE game_day_id=v_day AND player_id=v_player;
             UPDATE public.game_player_stats SET goals=goals WHERE game_id=v_game AND player_id=v_player;
+            UPDATE public.players SET name=name WHERE id=v_player;
             DELETE FROM public.game_player_stats WHERE game_id=v_game;
             DELETE FROM public.game_day_players WHERE game_day_id=v_day;
             DELETE FROM public.games WHERE id=v_game;
             DELETE FROM public.teams WHERE game_day_id=v_day;
             DELETE FROM public.game_days WHERE id=v_day;
+            DELETE FROM public.players WHERE id=v_player;
           END \$\$; ROLLBACK;"
             echo "GAME_DAY_WRITE_PERMISSION_TEST_OK"
             sudo -u postgres psql -d budnichny_football -P pager=off -c "SELECT id,game_date,game_time,place FROM public.game_days WHERE game_date=make_date(2026,12,21);"
