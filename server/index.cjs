@@ -1565,6 +1565,36 @@ app.delete('/api/admin/players/:id', requireAuth, requireAdmin, async (req,res)=
   }finally{client.release();}
 });
 
+app.post('/api/admin/debuff/disable-all', requireAuth, requireAdmin, async (req,res)=>{
+  try{
+    const result=await db.query(`
+      UPDATE public.players AS player
+      SET debuff_enabled=false, debuff_amount=0
+      WHERE (COALESCE(player.debuff_enabled,false)=true OR COALESCE(player.debuff_amount,0)<>0)
+        -- The owner/admin card is protected from the debuff system.
+        AND player.id<>7
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.user_profiles profile
+          JOIN public.admin_users admin
+            ON admin.linked_auth_user_id=profile.user_id
+           AND admin.is_active=true
+          WHERE profile.linked_player_id=player.id
+        )
+      RETURNING player.id
+    `);
+    res.setHeader('Cache-Control','no-store');
+    res.json({
+      success:true,
+      updated_count:result.rowCount||0,
+      updated_player_ids:result.rows.map(row=>Number(row.id))
+    });
+  }catch(error){
+    console.error('Bulk debuff disable failed:',error.message);
+    res.status(500).json({error:'bulk_debuff_disable_failed',message:'Не удалось отключить дебафф всем игрокам.'});
+  }
+});
+
 app.patch('/api/admin/players/:id/debuff', requireAuth, requireAdmin, async (req,res)=>{
   const id=Number(req.params.id);
   const {enabled,amount,cancelled_absence_dates}=req.body||{};
