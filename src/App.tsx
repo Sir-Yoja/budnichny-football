@@ -930,8 +930,8 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
     const today=new Date();today.setHours(0,0,0,0);
     const localKey=(value:Date)=>`${value.getFullYear()}-${String(value.getMonth()+1).padStart(2,'0')}-${String(value.getDate()).padStart(2,'0')}`;
     const periodStart=new Date(today);periodStart.setDate(periodStart.getDate()-(periodFilter==='7'?6:29));
-    const from=periodFilter==='custom'?(dateFrom||'0000-01-01'):localKey(periodStart);
-    const to=periodFilter==='custom'?(dateTo||'9999-12-31'):localKey(today);
+    const from=periodFilter==='2026'?'2026-01-01':periodFilter==='custom'?(dateFrom||'0000-01-01'):localKey(periodStart);
+    const to=periodFilter==='2026'?'2026-12-31':periodFilter==='custom'?(dateTo||'9999-12-31'):localKey(today);
     return rows.map(row=>{
       const entries=dayPlayers.filter((entry:any)=>String(entry.player_id)===String(row.p.id)).filter((entry:any)=>{
         const day=days.find((d:any)=>String(d.id)===String(entry.game_day_id));
@@ -952,15 +952,21 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
         ?Math.max(0,Number(row.p.debuff_amount)|| (row.p.debuff_enabled?effects.totalDebuff:0))
         :0;
       const adjustedRating=periodBaseRating+effects.loyaltyBonus-absenceDebuff;
-      const rating=Number((isOwnerPlayer(row.p)?Math.max(7,adjustedRating):adjustedRating).toFixed(2));
+      // The 2026 archive is a clean historical ranking: daily ratings only,
+      // with no current loyalty, debuff, or administrator-specific adjustment.
+      const rating=Number((periodFilter==='2026'
+        ?periodBaseRating
+        :(isOwnerPlayer(row.p)?Math.max(7,adjustedRating):adjustedRating)).toFixed(2));
       const goals=sum('goals'),assists=sum('assists');
       return {...row,s:{
         ...row.s,days:unique.length,goals,assists,gp:goals+assists,
         saves:sum('saves'),conceded:sum('conceded'),ownGoals:sum('own_goals'),
-        rating,loyaltyBonus:effects.loyaltyBonus,absenceDebuff,
-        absenceDays:effects.absenceDays,
-        candidateDebuff:protectedAdmin?0:effects.candidateDebuff,
-        streakDays:effects.streakDays
+        rating,
+        loyaltyBonus:periodFilter==='2026'?0:effects.loyaltyBonus,
+        absenceDebuff:periodFilter==='2026'?0:absenceDebuff,
+        absenceDays:periodFilter==='2026'?0:effects.absenceDays,
+        candidateDebuff:periodFilter==='2026'?0:(protectedAdmin?0:effects.candidateDebuff),
+        streakDays:periodFilter==='2026'?0:effects.streakDays
       }};
     });
   },[rows,periodFilter,dateFrom,dateTo,dayPlayers,days,teams,games]);
@@ -1000,7 +1006,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
     </div>
     {list.map((x,i)=><button className={`rating-row rating-row-11${periodFilter==='all'&&showRank&&isAdmin&&!x.p.debuff_enabled&&x.s.candidateDebuff>0?' rating-row-debuff-candidate':''}`} key={x.p.id} onClick={()=>onPlayer(x.p.id)}>
       <span className="rank">{showRank?i+1:'—'}</span>
-      <span className="player-name"><span><span className="player-name-text">{x.p.name}</span>{(()=>{const badge:any=badgesByPlayer.get(String(x.p.id));return <span className="player-account-badges">{badge?.is_admin&&<span className="player-account-alpha-omega" title="Администратор лиги — Альфа и Омега" aria-label="Администратор лиги — Альфа и Омега">ΑΩ</span>}{(badge?.auth_provider==='telegram'||badge?.auth_provider==='email')&&!badge?.is_admin&&<span className="player-account-telegram" title="Пользователь авторизован" aria-label="Пользователь авторизован"><Zap size={14} strokeWidth={3}/></span>}</span>})()}{x.s.loyaltyBonus>0&&<span title={`Баф за непрерывную серию посещений: +${x.s.loyaltyBonus.toFixed(2)} к рейтингу`} aria-label="Баф за лояльность" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#f0c45e',fontSize:15,fontWeight:900,lineHeight:1,verticalAlign:'middle',textShadow:'0 0 8px rgba(240,190,75,.55)'}}>★</span>}{x.s.absenceDebuff>0&&<span title={`Дебафф за отсутствие ${x.s.absenceDays} дней: −${x.s.absenceDebuff.toFixed(2)}`} aria-label="Дебафф за отсутствие" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#df8b79',fontSize:12,lineHeight:1,verticalAlign:'middle'}}>▼</span>}</span><small>{x.p.position||'Игрок'}{x.p.is_goalkeeper?' · Вратарь':''}</small></span>
+      <span className="player-name"><span><span className="player-name-text">{x.p.name}</span>{periodFilter!=='2026'&&<>{(()=>{const badge:any=badgesByPlayer.get(String(x.p.id));return <span className="player-account-badges">{badge?.is_admin&&<span className="player-account-alpha-omega" title="Администратор лиги — Альфа и Омега" aria-label="Администратор лиги — Альфа и Омега">ΑΩ</span>}{(badge?.auth_provider==='telegram'||badge?.auth_provider==='email')&&!badge?.is_admin&&<span className="player-account-telegram" title="Пользователь авторизован" aria-label="Пользователь авторизован"><Zap size={14} strokeWidth={3}/></span>}</span>})()}{x.s.loyaltyBonus>0&&<span title={`Баф за непрерывную серию посещений: +${x.s.loyaltyBonus.toFixed(2)} к рейтингу`} aria-label="Баф за лояльность" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#f0c45e',fontSize:15,fontWeight:900,lineHeight:1,verticalAlign:'middle',textShadow:'0 0 8px rgba(240,190,75,.55)'}}>★</span>}{x.s.absenceDebuff>0&&<span title={`Дебафф за отсутствие ${x.s.absenceDays} дней: −${x.s.absenceDebuff.toFixed(2)}`} aria-label="Дебафф за отсутствие" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#df8b79',fontSize:12,lineHeight:1,verticalAlign:'middle'}}>▼</span>}</>}</span><small>{x.p.position||'Игрок'}{x.p.is_goalkeeper?' · Вратарь':''}</small></span>
       <span>{x.p.position||'Игрок'}</span>
       <span>{x.s.days}</span><span>{x.s.goals}</span><span>{x.s.assists}</span><strong>{x.s.gp}</strong>
       <span>{x.s.saves}</span><span>{x.s.conceded}</span><span>{x.s.ownGoals}</span><b className="rating-value">{x.s.days?Number(x.s.rating).toFixed(2):'—'}</b>
@@ -1011,7 +1017,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
     <div className="section-head rating-intro"><div><h2>Рейтинг игроков</h2><p>{periodFilter==='all'?'В основной рейтинг попадают игроки после 3 игровых дней. До этого рейтинг предварительный.':'За выбранный период все игроки отображаются в едином списке; деления на предварительный и подтверждённый рейтинг нет.'}</p></div></div>
     <div className="rating-period-bar">
       <label className="rating-period-label" htmlFor="rating-period">Период</label>
-      <div className="rating-period-select-wrap"><select id="rating-period" className="rating-period-select" value={periodFilter} onChange={e=>setPeriodFilter(e.target.value)}><option value="all">Весь сезон</option><option value="7">Последние 7 дней</option><option value="30">Последние 30 дней</option><option value="custom">Выбрать даты</option></select><span className="rating-period-chevron">⌄</span></div>
+      <div className="rating-period-select-wrap"><select id="rating-period" className="rating-period-select" value={periodFilter} onChange={e=>setPeriodFilter(e.target.value)}><option value="all">Весь сезон</option><option value="2026">2026 год</option><option value="7">Последние 7 дней</option><option value="30">Последние 30 дней</option><option value="custom">Выбрать даты</option></select><span className="rating-period-chevron">⌄</span></div>
       {periodFilter==='custom'&&<div className="rating-date-range"><label>С <input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/></label><label>По <input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}/></label></div>}
     </div>
     <div className="rating-filters">{filters.map(([key,label,icon])=><button key={key} className={sort===key?'rating-filter active':'rating-filter'} onClick={()=>setSort(key)}><Icon name={icon} size={22}/><span>{label}</span></button>)}</div>
@@ -1022,7 +1028,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
       {renderTable(preliminary,false)}
       {inactive.length>0&&<><div className="rating-group-head rating-group-inactive"><div><h3>Пока без игровых дней</h3><p>Игроки есть в базе, но ещё не участвовали в сохранённых игровых днях</p></div><span className="rating-group-count">{inactive.length} игроков</span></div>{renderTable(inactive,false)}</>}
     </>:<>
-      <div className="rating-group-head"><div><h3>Рейтинг за выбранный период</h3><p>Все игроки, участвовавшие в играх за этот период, в едином списке</p></div><span className="rating-group-count">{periodItems.length} игроков</span></div>
+      <div className="rating-group-head"><div><h3>{periodFilter==='2026'?'Рейтинг за 2026 год':'Рейтинг за выбранный период'}</h3><p>{periodFilter==='2026'?'Средний рейтинг по игровым дням с 1 января по 31 декабря 2026 года. Без бафов, дебаффов и статусных значков.':'Все игроки, участвовавшие в играх за этот период, в едином списке'}</p></div><span className="rating-group-count">{periodItems.length} игроков</span></div>
       {renderTable(periodItems,true)}
     </>}
   </section>;
