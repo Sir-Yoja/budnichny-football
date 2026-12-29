@@ -80,12 +80,9 @@ const getAttendanceEffects=(rosterRows:any[],days:any[],games:any[],today=localD
  // A game day created in the system but not yet saved as complete means the
  // administrator may still be entering attendance. Do not treat that gap as absence.
  const completedGameDates=(days||[])
-  .filter((day:any)=>day?.attendance_entry_complete!==false)
+  .filter((day:any)=>day?.attendance_entry_complete!==false&&(games||[]).some((game:any)=>String(game.game_day_id)===String(day.id)))
   .map((day:any)=>String(day?.game_date||'').slice(0,10))
-  .filter((date:string)=>date&&date<=today&&(games||[]).some((game:any)=>{
-   const day=(days||[]).find((item:any)=>String(item.id)===String(game.game_day_id));
-   return String(day?.game_date||'').slice(0,10)===date&&day?.attendance_entry_complete!==false;
-  }))
+  .filter((date:string)=>date&&date<=today)
   .sort();
  const latestCompletedGameDate=completedGameDates[completedGameDates.length-1]||absenceAnchor;
  const pendingGameDay=(days||[])
