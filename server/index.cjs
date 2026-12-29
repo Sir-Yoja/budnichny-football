@@ -447,7 +447,7 @@ app.get('/api/league', async (req, res) => {
       db.query(`SELECT id, game_day_id, name, color, sort_order, created_at
                 FROM public.teams ORDER BY sort_order`),
       db.query(`SELECT id, game_date::text AS game_date, game_time, place, notes, created_at,
-                       image_url, image_path
+                       image_url, image_path, attendance_entry_complete
                 FROM public.game_days ORDER BY game_date DESC`),
       db.query(`SELECT id, game_day_id, team_a_id, team_b_id, score_a,
                        score_b, game_order, created_at
@@ -920,7 +920,7 @@ app.post('/api/admin/game-days', requireAuth, requireAdmin, async (req, res) => 
     const result = await db.query(`
       INSERT INTO public.game_days (game_date,game_time,place,notes)
       VALUES ($1,$2,$3,$4)
-      RETURNING id,game_date::text AS game_date,game_time,place,notes,created_at,image_url,image_path
+      RETURNING id,game_date::text AS game_date,game_time,place,notes,created_at,image_url,image_path,attendance_entry_complete
     `, [game_date, game_time || null, place || null, notes || null]);
     res.status(201).json(result.rows[0]);
   } catch (error) {
@@ -971,7 +971,7 @@ app.patch('/api/admin/game-days/:id', requireAuth, requireAdmin, async (req, res
         place=CASE WHEN $5::boolean THEN $6 ELSE place END,
         notes=CASE WHEN $7::boolean THEN $8 ELSE notes END
       WHERE id=$1
-      RETURNING id,game_date::text AS game_date,game_time,place,notes,created_at,image_url,image_path
+      RETURNING id,game_date::text AS game_date,game_time,place,notes,created_at,image_url,image_path,attendance_entry_complete
     `, [id,game_date ?? null,game_time !== undefined,game_time ?? null,
          place !== undefined,place ?? null,notes !== undefined,notes ?? null]);
     if (!result.rows.length) return res.status(404).json({ error: 'game_day_not_found' });
@@ -1425,12 +1425,12 @@ app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (r
       [dayId,keptTeamIds]
     );
     await client.query(
-      'UPDATE public.game_days SET game_date=$2,game_time=$3,place=$4 WHERE id=$1',
-      [dayId,normalizedGameDate,game_time || null,place || null]
+      'UPDATE public.game_days SET game_date=$2,game_time=$3,place=$4,attendance_entry_complete=$5 WHERE id=$1',
+      [dayId,normalizedGameDate,game_time || null,place || null,gameRows.length>0&&playerRows.length>0]
     );
     await client.query('COMMIT');
-    res.json({ success:true, game_day_id:dayId, teams_saved:teamMap.size,
-      games_saved:keptGameIds.size, players_saved:selectedPlayers.size,
+    res.json({ success:true, game_day_id:dayId, attendance_entry_complete:gameRows.length>0&&playerRows.length>0,
+      teams_saved:teamMap.size, games_saved:keptGameIds.size, players_saved:selectedPlayers.size,
       removed_games:removedGameIds.length, cleared_match_details:clear_match_details,
       day_players_adjusted:dayPlayersAdjusted });
   } catch (error) {
