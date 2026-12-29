@@ -233,13 +233,30 @@ jobs:
             INSERT INTO public.teams(game_day_id,name,color,sort_order) VALUES (v_day,chr(95)||chr(66)||chr(70)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84)||chr(95)||chr(65),chr(35)||chr(49)||chr(49)||chr(50)||chr(50)||chr(51)||chr(51),1) RETURNING id INTO v_team_a;
             INSERT INTO public.teams(game_day_id,name,color,sort_order) VALUES (v_day,chr(95)||chr(66)||chr(70)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84)||chr(95)||chr(66),chr(35)||chr(52)||chr(52)||chr(53)||chr(53)||chr(54)||chr(54),2) RETURNING id INTO v_team_b;
             INSERT INTO public.games(game_day_id,team_a_id,team_b_id,score_a,score_b,game_order) VALUES (v_day,v_team_a,v_team_b,0,0,1) RETURNING id INTO v_game;
-            INSERT INTO public.game_day_players(game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper) VALUES (v_day,v_player,v_team_a,0,0,0,0,0,false) ON CONFLICT(game_day_id,player_id) DO UPDATE SET goals=EXCLUDED.goals;
-            INSERT INTO public.game_player_stats(game_id,game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper) VALUES (v_game,v_day,v_player,v_team_a,0,0,0,0,0,false) ON CONFLICT(game_id,player_id) DO UPDATE SET goals=EXCLUDED.goals;
+            INSERT INTO public.game_day_players(game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper) VALUES (v_day,v_player,v_team_a,3,2,0,0,0,false) ON CONFLICT(game_day_id,player_id) DO UPDATE SET goals=EXCLUDED.goals,assists=EXCLUDED.assists;
+            INSERT INTO public.game_player_stats(game_id,game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper) VALUES (v_game,v_day,v_player,v_team_a,2,1,0,0,0,false) ON CONFLICT(game_id,player_id) DO UPDATE SET goals=EXCLUDED.goals,assists=EXCLUDED.assists;
             UPDATE public.game_days SET game_time=game_time WHERE id=v_day;
             UPDATE public.teams SET name=name WHERE id=v_team_a;
             UPDATE public.games SET score_a=score_a WHERE id=v_game;
             UPDATE public.game_day_players SET goals=goals WHERE game_day_id=v_day AND player_id=v_player;
             UPDATE public.game_player_stats SET goals=goals WHERE game_id=v_game AND player_id=v_player;
+            UPDATE public.game_day_players AS d SET
+              goals=GREATEST(0,d.goals-r.goals),
+              assists=GREATEST(0,d.assists-r.assists),
+              conceded=GREATEST(0,d.conceded-r.conceded),
+              own_goals=GREATEST(0,d.own_goals-r.own_goals),
+              saves=GREATEST(0,d.saves-r.saves)
+            FROM (
+              SELECT player_id,SUM(goals)::integer AS goals,SUM(assists)::integer AS assists,
+                SUM(conceded)::integer AS conceded,SUM(own_goals)::integer AS own_goals,
+                SUM(saves)::integer AS saves
+              FROM public.game_player_stats WHERE game_id=v_game GROUP BY player_id
+            ) AS r
+            WHERE d.game_day_id=v_day AND d.player_id=r.player_id;
+            IF (SELECT goals FROM public.game_day_players WHERE game_day_id=v_day AND player_id=v_player)<>1
+              OR (SELECT assists FROM public.game_day_players WHERE game_day_id=v_day AND player_id=v_player)<>1 THEN
+              RAISE EXCEPTION 'deleted_match_totals_were_not_subtracted';
+            END IF;
             UPDATE public.players SET name=name WHERE id=v_player;
             DELETE FROM public.game_player_stats WHERE game_id=v_game;
             DELETE FROM public.game_day_players WHERE game_day_id=v_day;
