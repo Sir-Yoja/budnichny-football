@@ -1650,7 +1650,7 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,onClose,o
   </div>;
 }
 
-function LoyaltyProgress({totalDays,absenceDebuff=0,absenceDays=0}:{totalDays:number;absenceDebuff?:number;absenceDays?:number}){
+function LoyaltyProgress({totalDays,absenceDebuff=0,absenceDays=0,debuffEnabled=false}:{totalDays:number;absenceDebuff?:number;absenceDays?:number;debuffEnabled?:boolean}){
   const days=Math.max(0,Math.floor(Number(totalDays)||0));
   const active=days>=10;
   const reached=Math.min(Math.floor(days/10)*10,150);
@@ -1669,7 +1669,7 @@ function LoyaltyProgress({totalDays,absenceDebuff=0,absenceDays=0}:{totalDays:nu
         <strong style={{fontSize:14,color:'#c2d1dc',whiteSpace:'nowrap'}}><span style={{color:active?'#e0b45d':'#c2d1dc'}}>{days}</span> из {active?150:10}</strong>
       </div>
       <div style={{height:5,borderRadius:99,background:'rgba(91,116,133,.28)',overflow:'hidden',marginBottom:7}}><div style={{height:'100%',width:progress+'%',borderRadius:99,background:active?'linear-gradient(90deg,#c18b2f,#f1cb72)':'linear-gradient(90deg,#8298a8,#c0ced7)',transition:'width .3s'}}/></div>
-      {absenceDebuff>0&&<div style={{fontSize:11,color:'#e49a88',fontWeight:700,marginBottom:7}}>ДЕБАФФ −{absenceDebuff.toFixed(2)} · {absenceDays} дн. без игры</div>}
+      {absenceDebuff>0&&<div style={{fontSize:11,color:'#e49a88',fontWeight:700,marginBottom:7}}>{debuffEnabled?<><escape>ДЕБАФФ</escape> −{absenceDebuff.toFixed(2)} · {absenceDays} дн. без игры</>:<>СОХРАНЁННЫЙ ШТРАФ −{absenceDebuff.toFixed(2)}</>}</div>}
       <div style={{display:'grid',gridTemplateColumns:'repeat(15,minmax(0,1fr))',gap:3,alignItems:'start',minWidth:0}}>
         {Array.from({length:15},(_,i)=>(i+1)*10).map(value=>{
           const complete=active&&value<=reached;
@@ -1720,7 +1720,7 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,is
       <div className="eyebrow">ПРОФИЛЬ ИГРОКА</div>
       <div className="profile-title-row"><div><h2>{player.name}</h2><p className="muted">{player.position||'Игрок'}{player.is_goalkeeper?' · Вратарь':''}</p></div><div className="profile-rating"><span>{icon('rating',38)}</span><small>Общий рейтинг</small><b>{overall.toFixed(2)}</b><em className={playedDays>=3?'profile-rating-status confirmed':'profile-rating-status preliminary'}>{playedDays>=3?'Подтверждённый рейтинг':`Предварительный · ещё ${3-playedDays} ${playedDays===2?'игровой день':'игровых дня'} до подтверждения`}</em></div></div>
       <div className="loyalty-debuff-wrap" style={{margin:'16px 0 12px'}}>
-        <LoyaltyProgress totalDays={effects.streakDays} absenceDebuff={absenceDebuff} absenceDays={effects.absenceDays}/>
+        <LoyaltyProgress totalDays={effects.streakDays} absenceDebuff={absenceDebuff} absenceDays={effects.absenceDays} debuffEnabled={!!player.debuff_enabled}/>
         {!isProtectedAdmin&&player.debuff_enabled&&<><div className="loyalty-debuff-shade"/><div className="loyalty-debuff-stamp">ДЕБАФФ ВКЛЮЧЕН</div></>}
       </div>
       {isAdmin&&!isProtectedAdmin&&<div className="admin-debuff-control"><div><strong>Техническая отмена игрового дня</strong><small>{cancelledToday?'Сегодняшний день исключён из расчёта отсутствия и серии посещений':'Отметка снимет один день из расчёта отсутствия, не обнуляя накопленные игровые дни'}</small></div><button type="button" className={cancelledToday?'admin-debuff-toggle active':'admin-debuff-toggle'} disabled={cancelledBusy} aria-pressed={cancelledToday} onClick={toggleCancelledDay}>{cancelledBusy?'СОХРАНЯЮ…':cancelledToday?'СНЯТЬ ОТМЕТКУ':'ДЕНЬ ОТМЕНЁН'}</button>{cancelledError&&<div className="admin-debuff-error">{cancelledError}</div>}</div>}
