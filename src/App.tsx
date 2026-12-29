@@ -184,6 +184,7 @@ export default function App(){
   const [icons,setIcons]=useState<Record<string,string>>(STAT_ICONS);
   const [ratingSort,setRatingSort]=useState('rating');
   const [quickEntryOpen,setQuickEntryOpen]=useState(false);
+  const [bulkDebuffBusy,setBulkDebuffBusy]=useState(false);
   const [navHiddenOnScroll,setNavHiddenOnScroll]=useState(false);
 
   useEffect(()=>{
@@ -745,6 +746,45 @@ export default function App(){
     setPlayerProfile((prev:any)=>prev&&String(prev.id)===String(playerId)?{...prev,...result}:prev);
     return result;
   };
+  const disableAllDebuffs=async()=>{
+    if(!adminVerified)throw new Error('Массовое отключение доступно только подтверждённому администратору.');
+    const affected=players.filter((player:any)=>
+      !isProtectedAdminPlayer(player,playerAccountBadges) &&
+      (player.debuff_enabled===true || Number(player.debuff_amount||0)!==0)
+    );
+    if(!affected.length){
+      alert('Активных дебаффов нет — у всех игроков они уже выключены.');
+      return;
+    }
+    const confirmed=window.confirm(
+      'Отключить дебафф всем игрокам? Будут сняты все активные штрафы ('+affected.length+' игроков). '+
+      'Статистика, посещаемость и бафы останутся без изменений.'
+    );
+    if(!confirmed)return;
+    setBulkDebuffBusy(true);
+    try{
+      const result=await apiPost('/api/admin/debuff/disable-all',{});
+      const updatedIds=new Set((result.updated_player_ids||[]).map((id:any)=>String(id)));
+      setPlayers(prev=>prev.map((player:any)=>
+        updatedIds.has(String(player.id))
+          ?{...player,debuff_enabled:false,debuff_amount:0}
+          :player
+      ));
+      setPlayerProfile((prev:any)=>prev&&updatedIds.has(String(prev.id))
+        ?{...prev,debuff_enabled:false,debuff_amount:0}
+        :prev
+      );
+      const count=Number(result.updated_count)||0;
+      alert(count
+        ?'Готово. Дебафф выключен у '+count+' игроков.'
+        :'Дебафф уже выключен у всех игроков.'
+      );
+    }catch(error:any){
+      alert('Не удалось массово отключить дебафф: '+(error?.message||'ошибка API'));
+    }finally{
+      setBulkDebuffBusy(false);
+    }
+  };
   const togglePlayerCancelledDay=async(playerId:number,cancelled:boolean)=>{
     if(!adminVerified)throw new Error('Отметка доступна только администратору.');
     const player=players.find((item:any)=>String(item.id)===String(playerId));if(!player)throw new Error('Игрок не найден.');
@@ -817,7 +857,7 @@ export default function App(){
       {tab==='home' && <Home days={days} teams={teams} dayPlayers={dayPlayers} games={games} onOpen={openDay} ready={ready}/>} 
       {tab==='rating' && <Rating rows={rating} icons={icons} playerBadges={playerAccountBadges} isAdmin={showAdminView} sort={ratingSort} setSort={setRatingSort} onPlayer={openProfile} days={days} teams={teams} games={games} dayPlayers={dayPlayers}/>}
       {tab==='account' && <AccountPage session={session} adminVerified={adminVerified} onLogout={logout} players={players} days={days} games={games} teams={teams} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onLoginSocial={async(provider)=>{const w=await waitForEngine();const result=await w.sb!.auth.signInWithOAuth({provider:provider as any,options:{redirectTo:window.location.origin+window.location.pathname,skipBrowserRedirect:true}});if(result.error)throw result.error;const authUrl=result.data?.url;if(!authUrl)throw new Error('Supabase не вернул ссылку для входа через Telegram.');window.location.assign(authUrl);}} onAdminLogin={()=>setLoginOpen(true)} onRefresh={refresh}/>} 
-      {tab==='admin' && showAdminView && <Admin session={session} verified={adminVerified} stats={stats} section={adminSection} setSection={setAdminSection} onLogin={()=>setLoginOpen(true)} onLogout={logout} players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} onAdd={()=>setNewPlayerOpen(true)} onEdit={setEditingPlayer} onDelete={deletePlayer} onOpenDay={openDay} onEditDay={openEdit} onQuickEntry={()=>setQuickEntryOpen(true)} onRefresh={refresh} onAddDay={openAddGameDay} onDeleteDay={deleteGameDay} engine={getEngine()}/>} 
+      {tab==='admin' && showAdminView && <Admin session={session} verified={adminVerified} stats={stats} section={adminSection} setSection={setAdminSection} onLogin={()=>setLoginOpen(true)} onLogout={logout} players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} onAdd={()=>setNewPlayerOpen(true)} onEdit={setEditingPlayer} onDelete={deletePlayer} onOpenDay={openDay} onEditDay={openEdit} onQuickEntry={()=>setQuickEntryOpen(true)} onRefresh={refresh} onAddDay={openAddGameDay} onDeleteDay={deleteGameDay} onDisableAllDebuffs={disableAllDebuffs} bulkDebuffBusy={bulkDebuffBusy} engine={getEngine()}/>} 
     </main>
 
     {loginOpen && <LoginModal onClose={()=>setLoginOpen(false)} onLogin={login}/>} 
@@ -961,10 +1001,10 @@ function PlayerAuthInfoModal({engine,userId,onClose}:{engine:any;userId:string;o
  const telegram=info?.auth_provider==='telegram';
  return <div className="modal-backdrop" style={{zIndex:10050}} onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><div className="modal-card" style={{width:'min(440px,calc(100vw - 28px))',padding:22}}><button className="modal-x" onClick={onClose} aria-label="Закрыть"><X/></button><div className="eyebrow">ДАННЫЕ АВТОРИЗАЦИИ</div><h2 style={{margin:'5px 0 18px'}}>Способ регистрации</h2>{loading?<p className="muted">Загружаем…</p>:error?<p className="error">{error}</p>:!info?<p className="muted">Данные аккаунта недоступны.</p>:<div style={{display:'grid',gap:12}}><div><small className="muted">Способ входа</small><strong style={{display:'block',marginTop:3}}>{telegram?'Telegram':info.auth_provider==='email'?'Электронная почта':'Другой способ'}</strong></div>{telegram?<><div><small className="muted">Аккаунт Telegram</small><strong style={{display:'block',marginTop:3}}>{info.telegram_username?(info.telegram_username.startsWith('@')?info.telegram_username:'@'+info.telegram_username):'Имя пользователя не указано'}</strong></div><div><small className="muted">Telegram ID</small><strong style={{display:'block',marginTop:3}}>{info.telegram_id||'Не указан'}</strong></div></>:<div><small className="muted">Email</small><strong style={{display:'block',marginTop:3,overflowWrap:'anywhere'}}>{info.email||'Не указан'}</strong></div>}<div><small className="muted">Дата регистрации</small><strong style={{display:'block',marginTop:3}}>{formatDateTime(info.created_at)}</strong></div></div>}</div></div>;
 }
-function Admin({session,verified,stats,section,setSection,onLogin,onLogout,players,days,teams,games,dayPlayers,onAdd,onEdit,onDelete,onOpenDay,onEditDay,onQuickEntry,onRefresh,onAddDay,onDeleteDay,engine}:{session:any;verified:boolean;stats:any;section:AdminSection;setSection:(s:AdminSection)=>void;onLogin:()=>void;onLogout:()=>void;players:any[];days:any[];teams:any[];games:any[];dayPlayers:any[];onAdd:()=>void;onEdit:(p:any)=>void;onDelete:(id:number)=>void;onOpenDay:(id:number)=>void;onEditDay:(id:number)=>void;onQuickEntry:()=>void;onRefresh:()=>Promise<void>;onAddDay:()=>void;onDeleteDay:(id:number)=>void;engine:Engine|null}){
+function Admin({session,verified,stats,section,setSection,onLogin,onLogout,players,days,teams,games,dayPlayers,onAdd,onEdit,onDelete,onOpenDay,onEditDay,onQuickEntry,onRefresh,onAddDay,onDeleteDay,onDisableAllDebuffs,bulkDebuffBusy,engine}:{session:any;verified:boolean;stats:any;section:AdminSection;setSection:(s:AdminSection)=>void;onLogin:()=>void;onLogout:()=>void;players:any[];days:any[];teams:any[];games:any[];dayPlayers:any[];onAdd:()=>void;onEdit:(p:any)=>void;onDelete:(id:number)=>void;onOpenDay:(id:number)=>void;onEditDay:(id:number)=>void;onQuickEntry:()=>void;onRefresh:()=>Promise<void>;onAddDay:()=>void;onDeleteDay:(id:number)=>void;onDisableAllDebuffs:()=>Promise<void>;bulkDebuffBusy:boolean;engine:Engine|null}){
  const getEngine=()=>engine;
  if(!session || !verified)return <section className="admin-login"><div className="admin-lock"><Shield size={32}/></div><div className="eyebrow">ЗАКРЫТЫЙ РАЗДЕЛ</div><h2>Панель управления</h2><p>Здесь управляются игроки, игровые дни, составы и статистика лиги.</p><button className="primary-btn" onClick={onLogin}><LogIn size={17}/> Войти в админку</button></section>;
- return <section className="admin-page"><aside className="admin-side"><div className="admin-title"><Shield/><div><b>Панель управления</b><small>{session.user?.email}</small></div></div><button className={section==='overview'?'sel':''} onClick={()=>setSection('overview')}><LayoutDashboard/> Обзор</button><button className={section==='players'?'sel':''} onClick={()=>setSection('players')}><Users/> Игроки</button><button className={section==='days'?'sel':''} onClick={()=>setSection('days')}><CalendarDays/> Игровые дни</button><button className={section==='accounts'?'sel':''} onClick={()=>setSection('accounts')}><CircleUserRound/> Аккаунты и заявки</button><button className={section==='moderation'?'sel':''} onClick={()=>setSection('moderation')}><Trophy/> Проверка статистики</button><div className="side-bottom"><button onClick={onRefresh}><RefreshCw/> Обновить</button><button onClick={onLogout}><LogOut/> Выйти</button></div></aside><div className="admin-main">{section==='overview'&&<><div className="admin-header"><div><div className="eyebrow">АДМИНИСТРИРОВАНИЕ</div><h1>Обзор</h1><p>Контроль текущего состояния лиги.</p></div></div><div className="metrics"><Metric icon={<Users/>} label="Игроки" value={stats.players}/><Metric icon={<CalendarDays/>} label="Игровые дни" value={stats.days}/><Metric icon={<Trophy/>} label="Матчи" value={stats.games}/><Metric icon={<CircleUserRound/>} label="Участия" value={stats.participants}/></div><div className="quick-grid"><button className="quick-action" onClick={onQuickEntry}><Trophy/><b>Быстрое заполнение</b><span>Выбрать игру и внести статистику во время паузы</span></button><button onClick={onAdd}><Plus/><b>Добавить игрока</b><span>Создать новую карточку игрока</span></button><button onClick={()=>setSection('players')}><Users/><b>Управление игроками</b><span>Редактирование и статистика</span></button><button onClick={()=>setSection('days')}><CalendarDays/><b>Игровые дни</b><span>Редактирование и составы</span></button></div></>}{section==='players'&&<PlayersAdmin players={players} onAdd={onAdd} onEdit={onEdit} onDelete={onDelete}/>} {section==='days'&&<DaysAdmin days={days} teams={teams} games={games} dayPlayers={dayPlayers} onOpen={onOpenDay} onEdit={onEditDay} onAddDay={onAddDay} onDeleteDay={onDeleteDay} />}{section==='accounts'&&<AccountRequestsAdmin engine={getEngine()} players={players} onRefresh={onRefresh}/>} {section==='moderation'&&<MatchStatsModeration engine={getEngine()} players={players} days={days} games={games} teams={teams} dayPlayers={dayPlayers} onRefresh={onRefresh}/>}</div></section>
+ return <section className="admin-page"><aside className="admin-side"><div className="admin-title"><Shield/><div><b>Панель управления</b><small>{session.user?.email}</small></div></div><button className={section==='overview'?'sel':''} onClick={()=>setSection('overview')}><LayoutDashboard/> Обзор</button><button className={section==='players'?'sel':''} onClick={()=>setSection('players')}><Users/> Игроки</button><button className={section==='days'?'sel':''} onClick={()=>setSection('days')}><CalendarDays/> Игровые дни</button><button className={section==='accounts'?'sel':''} onClick={()=>setSection('accounts')}><CircleUserRound/> Аккаунты и заявки</button><button className={section==='moderation'?'sel':''} onClick={()=>setSection('moderation')}><Trophy/> Проверка статистики</button><div className="side-bottom"><button onClick={onRefresh}><RefreshCw/> Обновить</button><button onClick={onLogout}><LogOut/> Выйти</button></div></aside><div className="admin-main">{section==='overview'&&<><div className="admin-header"><div><div className="eyebrow">АДМИНИСТРИРОВАНИЕ</div><h1>Обзор</h1><p>Контроль текущего состояния лиги.</p></div></div><div className="metrics"><Metric icon={<Users/>} label="Игроки" value={stats.players}/><Metric icon={<CalendarDays/>} label="Игровые дни" value={stats.days}/><Metric icon={<Trophy/>} label="Матчи" value={stats.games}/><Metric icon={<CircleUserRound/>} label="Участия" value={stats.participants}/></div><div className="quick-grid"><button className="quick-action" onClick={onQuickEntry}><Trophy/><b>Быстрое заполнение</b><span>Выбрать игру и внести статистику во время паузы</span></button><button onClick={onAdd}><Plus/><b>Добавить игрока</b><span>Создать новую карточку игрока</span></button><button onClick={()=>setSection('players')}><Users/><b>Управление игроками</b><span>Редактирование и статистика</span></button><button onClick={()=>setSection('days')}><CalendarDays/><b>Игровые дни</b><span>Редактирование и составы</span></button></div></>}{section==='players'&&<PlayersAdmin players={players} onAdd={onAdd} onEdit={onEdit} onDelete={onDelete} onDisableAllDebuffs={onDisableAllDebuffs} bulkDebuffBusy={bulkDebuffBusy}/>} {section==='days'&&<DaysAdmin days={days} teams={teams} games={games} dayPlayers={dayPlayers} onOpen={onOpenDay} onEdit={onEditDay} onAddDay={onAddDay} onDeleteDay={onDeleteDay} />}{section==='accounts'&&<AccountRequestsAdmin engine={getEngine()} players={players} onRefresh={onRefresh}/>} {section==='moderation'&&<MatchStatsModeration engine={getEngine()} players={players} days={days} games={games} teams={teams} dayPlayers={dayPlayers} onRefresh={onRefresh}/>}</div></section>
 }
 
 function AccountPage({session,adminVerified,onLogout,players,days,games,teams,dayPlayers,icons,engine,onLoginSocial,onAdminLogin,onRefresh}:{session:any;adminVerified:boolean;onLogout:()=>Promise<void>;players:any[];days:any[];games:any[];teams:any[];dayPlayers:any[];icons:Record<string,string>;engine:any;onLoginSocial:(provider:string)=>Promise<void>;onAdminLogin:()=>void;onRefresh:()=>Promise<void>}){
@@ -1221,7 +1261,22 @@ function MatchStatsModeration({engine,players,days,games,teams,dayPlayers,onRefr
 }
 
 function Metric({icon,label,value}:{icon:any;label:string;value:number}){return <div className="metric"><span>{icon}</span><small>{label}</small><strong>{value}</strong></div>}
-function PlayersAdmin({players,onAdd,onEdit,onDelete}:{players:any[];onAdd:()=>void;onEdit:(p:any)=>void;onDelete:(id:number)=>void}){return <><div className="admin-header row"><div><div className="eyebrow">УПРАВЛЕНИЕ</div><h1>Игроки</h1><p>{players.length} игроков в базе.</p></div><button className="primary-btn" onClick={onAdd}><Plus/> Добавить игрока</button></div><div className="admin-list">{players.map(p=><div className="admin-player" key={p.id}><div className="avatar">{p.name?.slice(0,1)||'?'}</div><div className="ap-main"><b>{p.name}</b><small>{p.position||'Позиция не указана'}{p.is_goalkeeper?' · Вратарь':''}</small></div><button className="icon-btn" onClick={()=>onEdit(p)}><Pencil/></button><button className="icon-btn danger-icon" onClick={()=>onDelete(p.id)}><Trash2/></button></div>)}</div></>}
+function PlayersAdmin({players,onAdd,onEdit,onDelete,onDisableAllDebuffs,bulkDebuffBusy}:{players:any[];onAdd:()=>void;onEdit:(p:any)=>void;onDelete:(id:number)=>void;onDisableAllDebuffs:()=>Promise<void>;bulkDebuffBusy:boolean}){
+ return <>
+  <div className="admin-header row">
+   <div><div className="eyebrow">УПРАВЛЕНИЕ</div><h1>Игроки</h1><p>{players.length} игроков в базе.</p></div>
+   <div style={{display:'flex',gap:8,flexWrap:'wrap',justifyContent:'flex-end'}}>
+    <button type="button" onClick={()=>void onDisableAllDebuffs()} disabled={bulkDebuffBusy}
+      style={{display:'inline-flex',alignItems:'center',gap:7,padding:'10px 13px',border:'1px solid rgba(220,120,105,.65)',borderRadius:10,background:'rgba(130,48,42,.16)',color:'#efb0a5',fontWeight:700,cursor:bulkDebuffBusy?'wait':'pointer',opacity:bulkDebuffBusy?.65:1}}>
+      <Shield size={16}/>{bulkDebuffBusy?'Отключаем…':'Выключить дебафф всем'}
+    </button>
+    <button className="primary-btn" onClick={onAdd}><Plus/> Добавить игрока</button>
+   </div>
+  </div>
+  <p style={{margin:'-10px 0 16px',fontSize:12,color:'#95a9b7'}}>Снимает действующие штрафы у всех игроков. Баф, рейтинг до применения штрафа, статистика и посещаемость не удаляются.</p>
+  <div className="admin-list">{players.map(p=><div className="admin-player" key={p.id}><div className="avatar">{p.name?.slice(0,1)||'?'}</div><div className="ap-main"><b>{p.name}</b><small>{p.position||'Позиция не указана'}{p.is_goalkeeper?' · Вратарь':''}</small></div><button className="icon-btn" onClick={()=>onEdit(p)}><Pencil/></button><button className="icon-btn danger-icon" onClick={()=>onDelete(p.id)}><Trash2/></button></div>)}</div>
+ </>;
+}
 function DaysAdmin({days,teams,games,dayPlayers,onOpen,onEdit,onAddDay,onDeleteDay}:{days:any[];teams:any[];games:any[];dayPlayers:any[];onOpen:(id:number)=>void;onEdit:(id:number)=>void;onAddDay:()=>void;onDeleteDay:(id:number)=>void}){return <><div className="admin-header row"><div><div className="eyebrow">УПРАВЛЕНИЕ</div><h1>Игровые дни</h1><p>Редактирование дат, команд, матчей, составов и статистики.</p></div><button className="primary-btn" onClick={onAddDay}><Plus/> Добавить игровой день</button></div><div className="admin-list">{days.map(d=>{const ts=teams.filter(t=>t.game_day_id===d.id),gs=games.filter(g=>g.game_day_id===d.id),ps=dayPlayers.filter(p=>p.game_day_id===d.id);return <div className="admin-day" key={d.id}><div><span className="day-kicker">{dayName(d.game_date)}</span><h3>{fmtDate(d.game_date)} · {d.place||'Без места'}</h3><small>{d.game_time||'—'} · {ts.length} команд · {gs.length} матчей · {ps.length} участников</small></div><div className="day-actions"><button onClick={()=>onOpen(d.id)}>Открыть</button><button className="primary-mini" onClick={()=>onEdit(d.id)}><Pencil size={15}/> Редактировать</button><button className="icon-btn danger-icon" onClick={()=>onDeleteDay(d.id)} title="Удалить игровой день" aria-label={`Удалить игровой день ${fmtDate(d.game_date)}`}><Trash2 size={17}/></button></div></div>})}</div></>}
 function QuickEntryModal({players,days,teams,games,dayPlayers,icons,onClose,onSaved}:{players:any[];days:any[];teams:any[];games:any[];dayPlayers:any[];icons:Record<string,string>;onClose:()=>void;onSaved:()=>Promise<void>}){
   const [dayId,setDayId]=useState<number|string>('');
