@@ -1267,7 +1267,7 @@ function PlayersAdmin({players,onAdd,onEdit,onDelete,onDisableAllDebuffs,bulkDeb
    <div><div className="eyebrow">УПРАВЛЕНИЕ</div><h1>Игроки</h1><p>{players.length} игроков в базе.</p></div>
    <div style={{display:'flex',gap:8,flexWrap:'wrap',justifyContent:'flex-end'}}>
     <button type="button" onClick={()=>void onDisableAllDebuffs()} disabled={bulkDebuffBusy}
-      style={{display:'inline-flex',alignItems:'center',gap:7,padding:'10px 13px',border:'1px solid rgba(220,120,105,.65)',borderRadius:10,background:'rgba(130,48,42,.16)',color:'#efb0a5',fontWeight:700,cursor:bulkDebuffBusy?'wait':'pointer',opacity:bulkDebuffBusy?.65:1}}>
+      style={{display:'inline-flex',alignItems:'center',gap:7,padding:'10px 13px',border:'1px solid rgba(220,120,105,.65)',borderRadius:10,background:'rgba(130,48,42,.16)',color:'#efb0a5',fontWeight:700,cursor:bulkDebuffBusy?'wait':'pointer',opacity:bulkDebuffBusy ? 0.65 : 1}}>
       <Shield size={16}/>{bulkDebuffBusy?'Отключаем…':'Выключить дебафф всем'}
     </button>
     <button className="primary-btn" onClick={onAdd}><Plus/> Добавить игрока</button>
