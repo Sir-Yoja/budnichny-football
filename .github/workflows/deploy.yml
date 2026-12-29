@@ -224,6 +224,60 @@ jobs:
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261229_global_player_account_relink_reset.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -f server/migrations/20261229_game_days_beget_permissions.sql
             sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE bf_app; INSERT INTO public.game_days(game_date,game_time,place,notes) VALUES (make_date(2999,12,31),make_time(20,30,0),chr(95)||chr(66)||chr(70)||chr(95)||chr(80)||chr(69)||chr(82)||chr(77)||chr(73)||chr(83)||chr(83)||chr(73)||chr(79)||chr(78)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84),NULL); ROLLBACK;"
+            sudo -u postgres psql -d budnichny_football -v ON_ERROR_STOP=1 <<BF_GAME_DAY_WRITE_TEST
+            BEGIN;
+            SET LOCAL ROLE bf_app;
+            DO $
+            DECLARE
+              v_player bigint;
+              v_day bigint;
+              v_team_a bigint;
+              v_team_b bigint;
+              v_game bigint;
+            BEGIN
+              SELECT MIN(id) INTO v_player FROM public.players;
+
+              INSERT INTO public.game_days(game_date,game_time,place,notes)
+              VALUES (make_date(2999,12,30),make_time(20,30,0),
+                chr(95)||chr(66)||chr(70)||chr(95)||chr(70)||chr(73)||chr(76)||chr(76)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84),NULL)
+              RETURNING id INTO v_day;
+
+              INSERT INTO public.teams(game_day_id,name,color,sort_order)
+              VALUES (v_day,chr(95)||chr(66)||chr(70)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84)||chr(95)||chr(65),
+                chr(35)||chr(49)||chr(49)||chr(50)||chr(50)||chr(51)||chr(51),1)
+              RETURNING id INTO v_team_a;
+
+              INSERT INTO public.teams(game_day_id,name,color,sort_order)
+              VALUES (v_day,chr(95)||chr(66)||chr(70)||chr(95)||chr(84)||chr(69)||chr(83)||chr(84)||chr(95)||chr(66),
+                chr(35)||chr(52)||chr(52)||chr(53)||chr(53)||chr(54)||chr(54),2)
+              RETURNING id INTO v_team_b;
+
+              INSERT INTO public.games(game_day_id,team_a_id,team_b_id,score_a,score_b,game_order)
+              VALUES (v_day,v_team_a,v_team_b,0,0,1)
+              RETURNING id INTO v_game;
+
+              INSERT INTO public.game_day_players(game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper)
+              VALUES (v_day,v_player,v_team_a,0,0,0,0,0,false)
+              ON CONFLICT(game_day_id,player_id) DO UPDATE SET goals=EXCLUDED.goals;
+
+              INSERT INTO public.game_player_stats(game_id,game_day_id,player_id,team_id,goals,assists,conceded,own_goals,saves,goalkeeper)
+              VALUES (v_game,v_day,v_player,v_team_a,0,0,0,0,0,false)
+              ON CONFLICT(game_id,player_id) DO UPDATE SET goals=EXCLUDED.goals;
+
+              UPDATE public.game_days SET game_time=game_time WHERE id=v_day;
+              UPDATE public.teams SET name=name WHERE id=v_team_a;
+              UPDATE public.games SET score_a=score_a WHERE id=v_game;
+              UPDATE public.game_day_players SET goals=goals WHERE game_day_id=v_day AND player_id=v_player;
+              UPDATE public.game_player_stats SET goals=goals WHERE game_id=v_game AND player_id=v_player;
+
+              DELETE FROM public.game_player_stats WHERE game_id=v_game;
+              DELETE FROM public.game_day_players WHERE game_day_id=v_day;
+              DELETE FROM public.games WHERE id=v_game;
+              DELETE FROM public.teams WHERE game_day_id=v_day;
+              DELETE FROM public.game_days WHERE id=v_day;
+            END $;
+            ROLLBACK;
+            BF_GAME_DAY_WRITE_TEST
             sudo -u postgres psql -d budnichny_football -P pager=off -c "SELECT id,game_date,game_time,place FROM public.game_days WHERE game_date=make_date(2026,12,21);"
             owner_link_count="$(sudo -u postgres psql -d budnichny_football -Atc "SELECT count(*) FROM public.admin_users au JOIN public.user_profiles up ON up.user_id=au.linked_auth_user_id WHERE au.is_active=true AND up.linked_player_id=7;")"
             linked_profile_count="$(sudo -u postgres psql -d budnichny_football -Atc "SELECT count(*) FROM public.user_profiles WHERE linked_player_id IS NOT NULL;")"
