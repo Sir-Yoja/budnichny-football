@@ -274,7 +274,7 @@ jobs:
                 )
               RETURNING player.id
             ) SELECT count(*) INTO v_bulk_count FROM disabled;
-            IF v_bulk_count<>1 OR EXISTS (
+            IF v_bulk_count<1 OR EXISTS (
               SELECT 1 FROM public.players
               WHERE id=v_player AND (debuff_enabled<>false OR debuff_amount<>0)
             ) THEN
