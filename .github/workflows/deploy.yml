@@ -261,8 +261,8 @@ jobs:
             END IF;
             WITH disabled AS (
               UPDATE public.players AS player
-              SET debuff_enabled=false,debuff_amount=0
-              WHERE (COALESCE(player.debuff_enabled,false)=true OR COALESCE(player.debuff_amount,0)<>0)
+              SET debuff_enabled=false
+              WHERE COALESCE(player.debuff_enabled,false)=true
                 AND player.id<>7
                 AND NOT EXISTS (
                   SELECT 1
@@ -272,11 +272,14 @@ jobs:
                    AND admin.is_active=true
                   WHERE profile.linked_player_id=player.id
                 )
-              RETURNING player.id
+              RETURNING player.id,player.debuff_amount
             ) SELECT count(*) INTO v_bulk_count FROM disabled;
             IF v_bulk_count<1 OR EXISTS (
               SELECT 1 FROM public.players
-              WHERE id=v_player AND (debuff_enabled<>false OR debuff_amount<>0)
+              WHERE id=v_player AND (
+                debuff_enabled IS DISTINCT FROM false
+                OR abs(COALESCE(debuff_amount,0)-0.16)>0.001
+              )
             ) THEN
               RAISE EXCEPTION USING MESSAGE=chr(98)||chr(117)||chr(108)||chr(107)||chr(95)||chr(100)||chr(101)||chr(98)||chr(117)||chr(102)||chr(102)||chr(95)||chr(100)||chr(105)||chr(115)||chr(97)||chr(98)||chr(108)||chr(101)||chr(95)||chr(102)||chr(97)||chr(105)||chr(108)||chr(101)||chr(100);
             END IF;
