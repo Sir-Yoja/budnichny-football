@@ -28,7 +28,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE
   ON TABLE public.teams, public.games, public.game_day_players, public.game_player_stats
   TO bf_app;
 
-DO $
+DO $bf_game_day_sequences$
 DECLARE
   v_table text;
   v_sequence text;
@@ -39,6 +39,6 @@ BEGIN
       EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO bf_app',v_sequence);
     END IF;
   END LOOP;
-END $;
+END $bf_game_day_sequences$;
 
 COMMIT;
