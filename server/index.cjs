@@ -446,7 +446,7 @@ app.get('/api/league', async (req, res) => {
                 FROM public.players ORDER BY name`),
       db.query(`SELECT id, game_day_id, name, color, sort_order, created_at
                 FROM public.teams ORDER BY sort_order`),
-      db.query(`SELECT id, game_date, game_time, place, notes, created_at,
+      db.query(`SELECT id, game_date::text AS game_date, game_time, place, notes, created_at,
                        image_url, image_path
                 FROM public.game_days ORDER BY game_date DESC`),
       db.query(`SELECT id, game_day_id, team_a_id, team_b_id, score_a,
@@ -908,7 +908,7 @@ app.post('/api/admin/game-days', requireAuth, requireAdmin, async (req, res) => 
     const result = await db.query(`
       INSERT INTO public.game_days (game_date,game_time,place,notes)
       VALUES ($1,$2,$3,$4)
-      RETURNING id,game_date,game_time,place,notes,created_at,image_url,image_path
+      RETURNING id,game_date::text AS game_date,game_time,place,notes,created_at,image_url,image_path
     `, [game_date, game_time || null, place || null, notes || null]);
     res.status(201).json(result.rows[0]);
   } catch (error) {
@@ -959,7 +959,7 @@ app.patch('/api/admin/game-days/:id', requireAuth, requireAdmin, async (req, res
         place=CASE WHEN $5::boolean THEN $6 ELSE place END,
         notes=CASE WHEN $7::boolean THEN $8 ELSE notes END
       WHERE id=$1
-      RETURNING id,game_date,game_time,place,notes,created_at,image_url,image_path
+      RETURNING id,game_date::text AS game_date,game_time,place,notes,created_at,image_url,image_path
     `, [id,game_date ?? null,game_time !== undefined,game_time ?? null,
          place !== undefined,place ?? null,notes !== undefined,notes ?? null]);
     if (!result.rows.length) return res.status(404).json({ error: 'game_day_not_found' });
@@ -1245,15 +1245,30 @@ app.delete('/api/admin/match-players/:id', requireAuth, requireAdmin, async (req
 app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (req, res) => {
   const dayId = Number(req.params.id);
   const body = req.body || {};
-  const { game_date, game_time, place, teams: teamRows, games: gameRows, players: playerRows,
-          clear_match_details = false, clear_changed_game_stats = false } = body;
+  const { game_date, game_time, place, teams: teamRows, games: gameRows, players: playerRows } = body;
+  // PostgreSQL DATE values can reach the browser as ISO date-time strings.
+  // Accept both YYYY-MM-DD and ISO strings, then persist the canonical date only.
+  const normalizedGameDate = typeof game_date === 'string' ? game_date.slice(0, 10) : '';
+  const parsedGameDate = /^\d{4}-\d{2}-\d{2}$/.test(normalizedGameDate)
+    ? new Date(normalizedGameDate + 'T00:00:00.000Z') : null;
+  const validGameDate = !!parsedGameDate &&
+    !Number.isNaN(parsedGameDate.getTime()) &&
+    parsedGameDate.toISOString().slice(0, 10) === normalizedGameDate;
+  const clear_match_details = body.clear_match_details === true;
+  const clear_changed_game_stats = body.clear_changed_game_stats === true;
   const validCount = value => Number.isSafeInteger(Number(value)) && Number(value) >= 0;
-  if (!Number.isSafeInteger(dayId) || dayId <= 0 ||
-      typeof game_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(game_date) ||
-      !Array.isArray(teamRows) || teamRows.length < 2 || teamRows.length > 4 ||
-      !Array.isArray(gameRows) || !Array.isArray(playerRows) ||
-      typeof clear_match_details !== 'boolean' || typeof clear_changed_game_stats !== 'boolean') {
-    return res.status(400).json({ error: 'invalid_game_day_payload' });
+  const invalidFields = [];
+  if (!Number.isSafeInteger(dayId) || dayId <= 0) invalidFields.push('game_day_id');
+  if (!validGameDate) invalidFields.push('game_date');
+  if (!Array.isArray(teamRows) || teamRows.length < 2 || teamRows.length > 4) invalidFields.push('teams');
+  if (!Array.isArray(gameRows)) invalidFields.push('games');
+  if (!Array.isArray(playerRows)) invalidFields.push('players');
+  if (invalidFields.length) {
+    return res.status(400).json({
+      error: 'invalid_game_day_payload',
+      message: 'Некорректные данные игрового дня: ' + invalidFields.join(', ') + '.',
+      invalid_fields: invalidFields
+    });
   }
   if (teamRows.some((t,i) => typeof t.name !== 'string' || !t.name.trim() ||
       t.name.trim().length > 80 || !validCount(t.sort_order ?? i+1))) {
@@ -1360,7 +1375,7 @@ app.put('/api/admin/game-days/:id/complete', requireAuth, requireAdmin, async (r
     );
     await client.query(
       'UPDATE public.game_days SET game_date=$2,game_time=$3,place=$4 WHERE id=$1',
-      [dayId,game_date,game_time || null,place || null]
+      [dayId,normalizedGameDate,game_time || null,place || null]
     );
     await client.query('COMMIT');
     res.json({ success:true, game_day_id:dayId, teams_saved:teamMap.size,
