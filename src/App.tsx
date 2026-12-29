@@ -252,46 +252,17 @@ export default function App(){
       const response=await fetch('/api/player-account-badges',{credentials:'same-origin',cache:'no-store'});
       if(response.ok){loadedBadges=await response.json();setPlayerAccountBadges(loadedBadges);}
     }catch(error){console.warn('Не удалось загрузить отметки аккаунтов игроков:',error);}
+    let verifiedAdmin=false;
     try{
-      // Attendance calculations stay in the client, but all writes go through the Beget API.
-      const attendanceDays=apiLeague.game_day_players;
-      const attendanceGameDays=apiLeague.game_days;
-      const attendanceGames=apiLeague.games;
-      for(const player of loadedPlayers){
-        // Protected administrator accounts are excluded locally; the API independently blocks edits.
-        if(isProtectedAdminPlayer(player,loadedBadges)){
-          player.debuff_enabled=false;
-          player.debuff_amount=0;
-          continue;
-        }
-        if(!player.debuff_enabled)continue;
-        const effects=getAttendanceEffects(
-          attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),
-          attendanceGameDays,attendanceGames,undefined,player.cancelled_absence_dates
-        );
-        if(effects.candidateDebuff<=0){
-          await apiPatch('/api/admin/players/'+player.id+'/debuff',{enabled:false,amount:0});
-          player.debuff_enabled=false;
-          player.debuff_amount=0;
-          continue;
-        }
-        const currentAmount=Number(player.debuff_amount)||0;
-        if(Math.abs(effects.totalDebuff-currentAmount)>0.001){
-          await apiPatch('/api/admin/players/'+player.id+'/debuff',{enabled:true,amount:effects.totalDebuff});
-          player.debuff_amount=effects.totalDebuff;
-        }
-      }
-      setPlayers([...loadedPlayers]);
-    }catch(error){console.warn('Не удалось обновить эффекты посещаемости через Beget API:',error);}
-    try{
+      // Resolve the administrator session before attempting any protected writes.
       const local=await apiRequest('/api/admin-auth/session');
       if(local?.authenticated&&local?.user){
         const user=local.user;
         setSession({user:{id:user.user_id||user.id,email:user.email||user.username,app_metadata:{providers:user.providers||[]},user_metadata:{}}});
-        const allowed=local?.verified===true;
-        setAdminVerified(allowed);
+        verifiedAdmin=local?.verified===true;
+        setAdminVerified(verifiedAdmin);
         const legacyButton=w?.document?.getElementById('heroAdminBtn');
-        legacyButton?.classList.toggle('admin-visible',allowed);
+        legacyButton?.classList.toggle('admin-visible',verifiedAdmin);
       }else{
         // Keep existing player-account sessions working during the staged migration.
         const current=(await w?.sb?.auth.getSession())?.data?.session||null;
@@ -301,7 +272,40 @@ export default function App(){
         }else setSession(null);
         setAdminVerified(false);
       }
-    }catch{setAdminVerified(false)}
+    }catch{setAdminVerified(false);verifiedAdmin=false}
+    if(verifiedAdmin){
+      try{
+        // Attendance calculations stay in the client, but all writes go through the Beget API.
+        const attendanceDays=apiLeague.game_day_players;
+        const attendanceGameDays=apiLeague.game_days;
+        const attendanceGames=apiLeague.games;
+        for(const player of loadedPlayers){
+          // Protected administrator accounts are excluded locally; the API independently blocks edits.
+          if(isProtectedAdminPlayer(player,loadedBadges)){
+            player.debuff_enabled=false;
+            player.debuff_amount=0;
+            continue;
+          }
+          if(!player.debuff_enabled)continue;
+          const effects=getAttendanceEffects(
+            attendanceDays.filter((row:any)=>String(row.player_id)===String(player.id)),
+            attendanceGameDays,attendanceGames,undefined,player.cancelled_absence_dates
+          );
+          if(effects.candidateDebuff<=0){
+            await apiPatch('/api/admin/players/'+player.id+'/debuff',{enabled:false,amount:0});
+            player.debuff_enabled=false;
+            player.debuff_amount=0;
+            continue;
+          }
+          const currentAmount=Number(player.debuff_amount)||0;
+          if(Math.abs(effects.totalDebuff-currentAmount)>0.001){
+            await apiPatch('/api/admin/players/'+player.id+'/debuff',{enabled:true,amount:effects.totalDebuff});
+            player.debuff_amount=effects.totalDebuff;
+          }
+        }
+        setPlayers([...loadedPlayers]);
+      }catch(error){console.warn('Не удалось обновить эффекты посещаемости через Beget API:',error);}
+    }
     setReady(true);
   },[]);
 
