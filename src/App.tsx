@@ -1250,7 +1250,7 @@ function QuickEntryModal({players,days,teams,games,dayPlayers,icons,engine,onClo
     }else{setNewTeamA('');setNewTeamB('');}
   },[dayId,teams.length]);
   const createGame=async()=>{
-    if(!day || !engine?.sb){setError('Не удалось подключиться к базе данных.');return;}
+    if(!day){setError('Сначала выбери игровой день.');return;}
     if(!newTeamA||!newTeamB||String(newTeamA)===String(newTeamB)){setError('Выбери две разные команды.');return;}
     setCreatingGame(true);setError('');
     try{
@@ -1351,7 +1351,7 @@ function CreateGameDayModal({onClose,onSaved}:{onClose:()=>void;onSaved:(day:any
 
 function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,onClose,onSaved}:{dayId:number;players:any[];days:any[];teams:any[];games:any[];dayPlayers:any[];icons:Record<string,string>;onClose:()=>void;onSaved:()=>Promise<void>}){
   const day=days.find(d=>String(d.id)===String(dayId));
-  const [date,setDate]=useState(day?.game_date||'');
+  const [date,setDate]=useState(String(day?.game_date||'').slice(0,10));
   const [time,setTime]=useState((day?.game_time||'').slice(0,5));
   const [place,setPlace]=useState(day?.place||'');
   const [teamDraft,setTeamDraft]=useState(()=>{const current=teams.filter(t=>String(t.game_day_id)===String(dayId)).map(t=>({...t}));const presets=[['Пунктуальные','#FFFFFF'],['Сообразительные','#383838'],['Красивые','#E53935'],['Стильные','#FDD835']];while(current.length<2){const i=current.length;current.push({id:-(i+1),game_day_id:dayId,name:presets[i][0],color:presets[i][1],sort_order:i+1});}return current;});
@@ -1370,7 +1370,7 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,onClose,o
   useEffect(()=>{document.body.style.overflow='hidden';return()=>{document.body.style.overflow='';};},[]);
   if(!day) return null;
   const icon=(name:string,size=24)=>icons[name]?<img className="editor-ui-icon" src={icons[name]} style={{width:size,height:size}} alt=""/>:<span className="editor-ui-fallback">•</span>;
-  const updatePlayer=(id:number,patch:any)=>setPlayerDraft(prev=>prev.map(x=>x.playerId===id?{...x,...patch}:x));
+  const updatePlayer=(id:number|string,patch:any)=>setPlayerDraft(prev=>prev.map(x=>String(x.playerId)===String(id)?{...x,...patch}:x));
   const addPlayerToTeam=(teamId:number,playerId:number)=>{
     if(!Number.isSafeInteger(playerId)||!players.some(p=>Number(p.id)===playerId))return;
     setPlayerDraft(prev=>prev.map(x=>Number(x.playerId)===playerId?{...x,teamId}:x));
@@ -1400,7 +1400,8 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,onClose,o
   };
   const ratingFor=(x:any)=>{ if(!x.teamId) return 5; return calculateDailyRating({game_day_id:dayId,team_id:Number(x.teamId),player_id:Number(x.playerId),goals:Number(x.goals)||0,assists:Number(x.assists)||0,conceded:Number(x.conceded)||0,own_goals:Number(x.ownGoals)||0,saves:Number(x.saves)||0,goalkeeper:!!x.goalkeeper},players,gameDraft,teamDraft,days); };
   const save=async()=>{
-    if(!date){setError('Укажи дату игрового дня.');return;}
+    const normalizedDate=String(date||'').slice(0,10);
+    if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(normalizedDate)){setError('Укажи корректную дату игрового дня.');return;}
     if(gameDraft.some(g=>!g.team_a_id||!g.team_b_id||String(g.team_a_id)===String(g.team_b_id)||!teamDraft.some(t=>String(t.id)===String(g.team_a_id))||!teamDraft.some(t=>String(t.id)===String(g.team_b_id)))){
       setError('В каждой игре должны быть две разные существующие команды.');return;
     }
@@ -1451,7 +1452,7 @@ function EditDayModal({dayId,players,days,teams,games,dayPlayers,icons,onClose,o
       await apiRequest('/api/admin/game-days/'+dayId+'/complete',{
         method:'PUT',
         body:JSON.stringify({
-          game_date:date,game_time:time||null,place:place||null,
+          game_date:normalizedDate,game_time:time||null,place:place||null,
           teams:teamDraft.map((t,i)=>({id:t.id,name:t.name,color:t.color,sort_order:i+1})),
           games:gameDraft.map((g,i)=>({id:g.id,team_a_id:g.team_a_id,team_b_id:g.team_b_id,score_a:Number(g.score_a),score_b:Number(g.score_b),game_order:i+1})),
           players:dailyRows,clear_match_details:clearMatchDetails,clear_changed_game_stats:true
@@ -1639,4 +1640,32 @@ function LoginModal({onClose,onLogin}:{onClose:()=>void;onLogin:(email:string,pa
   </div></div>
 }
 
-function PlayerModal({player,onClose,onSave}:{player?:any;onClose:()=>void;onSave:(x:any,y?:string,z?:boolean)=>Promise<void>}){const[p,setP]=useState({...player});const[n,setN]=useState('');const[pos,setPos]=useState('');const[gk,setGk]=useState(false);const isEdit=!!player;return <div className="modal-backdrop"><div className="modal-card"><button className="modal-x" onClick={onClose}><X/></button><div className="eyebrow">ИГРОК</div><h2>{isEdit?'Редактирование игрока':'Новый игрок'}</h2>{isEdit?<><label>Имя<input value={p.name||''} onChange={e=>setP({...p,name:e.target.value})}/></label><label>Позиция<input value={p.position||''} onChange={e=>setP({...p,position:e.target.value})}/></label><label className="check"><input type="checkbox" checked={!!p.is_goalkeeper} onChange={e=>setP({...p,is_goalkeeper:e.target.checked})}/> Вратарь</label><button className="primary-btn full" onClick={()=>onSave(p)}>Сохранить</button></>:<><label>Имя<input value={n} onChange={e=>setN(e.target.value)} placeholder="Иван Иванов"/></label><label>Позиция<input value={pos} onChange={e=>setPos(e.target.value)} placeholder="Защитник"/></label><label className="check"><input type="checkbox" checked={gk} onChange={e=>setGk(e.target.checked)}/> Вратарь</label><button className="primary-btn full" onClick={()=>onSave(n,pos,gk)}>Добавить</button></>}</div></div>}
+function PlayerModal({player,onClose,onSave}:{player?:any;onClose:()=>void;onSave:(x:any,y?:string,z?:boolean)=>Promise<void>}){
+  const [p,setP]=useState<any>({...player});
+  const [n,setN]=useState('');
+  const [pos,setPos]=useState('');
+  const [gk,setGk]=useState(false);
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState('');
+  const isEdit=!!player;
+  const submit=async()=>{
+    if(saving)return;
+    const name=isEdit?String(p.name||'').trim():n.trim();
+    if(!name){setError('Укажи имя игрока.');return;}
+    setSaving(true);setError('');
+    try{
+      if(isEdit)await onSave({...p,name});
+      else await onSave(name,pos.trim(),gk);
+    }catch(e:any){
+      setError(e?.message||'Не удалось сохранить игрока через Beget API.');
+      setSaving(false);
+    }
+  };
+  return <div className="modal-backdrop"><div className="modal-card">
+    <button className="modal-x" onClick={onClose} disabled={saving}><X/></button>
+    <div className="eyebrow">ИГРОК</div><h2>{isEdit?'Редактирование игрока':'Новый игрок'}</h2>
+    {isEdit?<><label>Имя<input value={p.name||''} onChange={e=>setP({...p,name:e.target.value})}/></label><label>Позиция<input value={p.position||''} onChange={e=>setP({...p,position:e.target.value})}/></label><label className="check"><input type="checkbox" checked={!!p.is_goalkeeper} onChange={e=>setP({...p,is_goalkeeper:e.target.checked})}/> Вратарь</label></>:<><label>Имя<input value={n} onChange={e=>setN(e.target.value)} placeholder="Иван Иванов" maxLength={100}/></label><label>Позиция<input value={pos} onChange={e=>setPos(e.target.value)} placeholder="Защитник" maxLength={100}/></label><label className="check"><input type="checkbox" checked={gk} onChange={e=>setGk(e.target.checked)}/> Вратарь</label></>}
+    {error&&<div className="error" role="alert">{error}</div>}
+    <button className="primary-btn full" onClick={submit} disabled={saving}>{saving?'Сохраняем…':isEdit?'Сохранить':'Добавить'}</button>
+  </div></div>;
+}
