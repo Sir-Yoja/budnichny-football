@@ -1669,7 +1669,7 @@ function LoyaltyProgress({totalDays,absenceDebuff=0,absenceDays=0,debuffEnabled=
         <strong style={{fontSize:14,color:'#c2d1dc',whiteSpace:'nowrap'}}><span style={{color:active?'#e0b45d':'#c2d1dc'}}>{days}</span> из {active?150:10}</strong>
       </div>
       <div style={{height:5,borderRadius:99,background:'rgba(91,116,133,.28)',overflow:'hidden',marginBottom:7}}><div style={{height:'100%',width:progress+'%',borderRadius:99,background:active?'linear-gradient(90deg,#c18b2f,#f1cb72)':'linear-gradient(90deg,#8298a8,#c0ced7)',transition:'width .3s'}}/></div>
-      {absenceDebuff>0&&<div style={{fontSize:11,color:'#e49a88',fontWeight:700,marginBottom:7}}>{debuffEnabled?<><escape>ДЕБАФФ</escape> −{absenceDebuff.toFixed(2)} · {absenceDays} дн. без игры</>:<>СОХРАНЁННЫЙ ШТРАФ −{absenceDebuff.toFixed(2)}</>}</div>}
+      {absenceDebuff>0&&<div style={{fontSize:11,color:'#e49a88',fontWeight:700,marginBottom:7}}>{debuffEnabled?<>ДЕБАФФ −{absenceDebuff.toFixed(2)} · {absenceDays} дн. без игры</>:<>СОХРАНЁННЫЙ ШТРАФ −{absenceDebuff.toFixed(2)}</>}</div>}
       <div style={{display:'grid',gridTemplateColumns:'repeat(15,minmax(0,1fr))',gap:3,alignItems:'start',minWidth:0}}>
         {Array.from({length:15},(_,i)=>(i+1)*10).map(value=>{
           const complete=active&&value<=reached;
