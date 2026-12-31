@@ -210,7 +210,7 @@ jobs:
               git stash push -m "preserve-local-vite-config-before-beget-deploy" -- vite.config.ts
             fi
             git fetch origin main
-            git pull --ff-only origin main
+            git reset --hard origin/main
             npm ci --no-audit --no-fund
             npm install --no-save --package-lock=false --no-audit --no-fund dotenv pg express cors sharp@0.34.5
             npm run build
