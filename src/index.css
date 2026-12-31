@@ -1400,19 +1400,40 @@ body,button,input,select,textarea{font-family:'Manrope',Arial,sans-serif}
 .account-admin-session-exit:hover{filter:brightness(1.06)}
 @media(max-width:640px){.account-admin-session-notice{margin:16px;padding:18px}}
 
-/* Новогодняя навигация страницы «Герои 2026» */
+/* Новогодняя навигация страницы «Герои 2026» — усиленный бордовый акцент */
 .nav button.heroes-nav{
-  color:#fff4d2;
-  border-color:rgba(220,190,92,.5);
-  background:linear-gradient(120deg,rgba(133,29,39,.92),rgba(22,91,65,.92),rgba(133,29,39,.92));
-  box-shadow:inset 0 0 0 1px rgba(255,235,170,.08),0 0 14px rgba(194,47,55,.16);
-  font-weight:800;
-  text-shadow:0 1px 5px rgba(0,0,0,.4);
+  position:relative;
+  display:inline-flex;
+  align-items:center;
+  gap:9px;
+  width:auto;
+  min-width:max-content;
+  padding:11px 16px;
+  white-space:nowrap;
+  overflow:visible;
+  color:#fff3df;
+  border:1px solid rgba(255,205,151,.78);
+  outline:1px solid rgba(116,20,34,.72);
+  outline-offset:-4px;
+  background:linear-gradient(112deg,#8e1e31 0%,#a52a3d 58%,#74182b 100%);
+  box-shadow:inset 0 1px 0 rgba(255,239,210,.22),0 3px 14px rgba(111,13,35,.38);
+  font-weight:850;
+  text-shadow:0 1px 4px rgba(35,0,8,.7);
+}
+.nav button.heroes-nav::after{
+  content:'✦';
+  display:inline-block;
+  flex:0 0 auto;
+  margin-left:2px;
+  color:#ffe28a;
+  font-size:17px;
+  line-height:1;
+  text-shadow:0 0 7px rgba(255,220,112,.95),0 0 13px rgba(255,190,75,.65);
 }
 .nav button.heroes-nav:hover,.nav button.heroes-nav.active{
-  color:#fff;
-  border-color:#e5c76b;
-  background:linear-gradient(120deg,#9b2634,#176b4a,#9b2634);
-  box-shadow:0 0 18px rgba(224,190,91,.25);
+  color:#fff9ed;
+  border-color:#ffe19a;
+  background:linear-gradient(112deg,#a32339 0%,#bd3449 58%,#861d32 100%);
+  box-shadow:inset 0 1px 0 rgba(255,245,220,.28),0 0 19px rgba(205,55,77,.38);
 }
 .heroes-2026-page .rating-intro h2{color:#f3d982;text-shadow:0 2px 18px rgba(205,46,57,.25)}
