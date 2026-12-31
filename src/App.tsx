@@ -876,7 +876,7 @@ export default function App(){
       <nav className={menu?'nav open':'nav'}>
         <button className={tab==='home'?'active':''} onClick={()=>{setTab('home');setMenu(false)}}>Игровые дни</button>
         <button className={tab==='rating'?'active':''} onClick={()=>{setTab('rating');setMenu(false)}}>Рейтинг</button>
-        <button className={tab==='heroes'?'active heroes-nav':''} onClick={()=>{setTab('heroes');setMenu(false)}}>🎄 Герои 2026 года ✨</button>
+        <button className={`heroes-nav${tab==='heroes'?' active':''}`} onClick={()=>{setTab('heroes');setMenu(false)}}>🎄 Герои 2026 года ✨</button>
          <button className={tab==='account'?'active':''} onClick={()=>{setTab('account');setMenu(false)}}><CircleUserRound size={16}/> {session?'Кабинет':'Войти'}</button>
         {!showAdminView&&<button onClick={()=>{setLoginOpen(true);setMenu(false)}}><Shield size={16}/> Администратор</button>}
         {showAdminView&&<button className={tab==='admin'?'active':''} onClick={()=>{setTab('admin');setMenu(false)}}><Shield size={16}/> Админка</button>}
