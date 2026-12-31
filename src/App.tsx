@@ -941,12 +941,12 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
   const archivedRows=Array.isArray(savedArchive?.snapshot)?savedArchive.snapshot.map((item:any)=>item?.p?.name==='Сергей Сергеев'?{...item,s:{...item.s,rating:7.18}}:item):[];
   const badgesByPlayer=new Map(playerBadges.map((badge:any)=>[String(badge.player_id),badge]));
   const scopedRows=useMemo(()=>{
-    if(periodFilter==='all') return rows;
     if(periodFilter==='archive') return archivedRows;
     const today=new Date();today.setHours(0,0,0,0);
     const localKey=(value:Date)=>`${value.getFullYear()}-${String(value.getMonth()+1).padStart(2,'0')}-${String(value.getDate()).padStart(2,'0')}`;
     const periodStart=new Date(today);periodStart.setDate(periodStart.getDate()-(periodFilter==='7'?6:29));
-    const from=periodFilter==='2026'?'2026-01-01':periodFilter==='custom'?(dateFrom||'0000-01-01'):localKey(periodStart);
+    // The current-season view starts fresh on 1 January 2027.
+    const from=periodFilter==='all'?'2027-01-01':periodFilter==='2026'?'2026-01-01':periodFilter==='custom'?(dateFrom||'0000-01-01'):localKey(periodStart);
     const to=periodFilter==='2026'?'2026-12-31':periodFilter==='custom'?(dateTo||'9999-12-31'):localKey(today);
     return rows.map(row=>{
       const entries=dayPlayers.filter((entry:any)=>String(entry.player_id)===String(row.p.id)).filter((entry:any)=>{
@@ -958,18 +958,15 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
       const sum=(key:string)=>unique.reduce((total:number,entry:any)=>total+(Number(entry[key])||0),0);
       const dayRatings=unique.map((entry:any)=>calculateDailyRating(entry,[row.p],games,teams,days));
       const periodBaseRating=dayRatings.length?Math.round((dayRatings.reduce((x:number,y:number)=>x+y,0)/dayRatings.length)*100)/100:0;
-      // Attendance loyalty is a season-wide modifier, not a period statistic.
-      // Keep calculating the streak from every saved game day even when the table
-      // is filtered to 7/30/custom days, so the buff and its star never disappear.
-      const allAttendanceRows=dayPlayers.filter((entry:any)=>String(entry.player_id)===String(row.p.id));
+      const allAttendanceRows=periodFilter==='all'
+        ?entries
+        :dayPlayers.filter((entry:any)=>String(entry.player_id)===String(row.p.id));
       const effects=getAttendanceEffects(allAttendanceRows,days,games,undefined,row.p.cancelled_absence_dates);
       const protectedAdmin=isProtectedAdminPlayer(row.p,playerBadges);
-      const absenceDebuff=!protectedAdmin
-        ?Math.max(0,Number(row.p.debuff_amount)|| (row.p.debuff_enabled?effects.totalDebuff:0))
-        :0;
-      const adjustedRating=periodBaseRating+effects.loyaltyBonus-absenceDebuff;
-      // The 2026 archive is a clean historical ranking: daily ratings only,
-      // with no current loyalty, debuff, or administrator-specific adjustment.
+      const absenceDebuff=periodFilter==='all'||periodFilter==='2026'
+        ?0
+        :(!protectedAdmin?Math.max(0,Number(row.p.debuff_amount)||(row.p.debuff_enabled?effects.totalDebuff:0)):0);
+      const adjustedRating=periodBaseRating+(periodFilter==='all'?0:effects.loyaltyBonus)-absenceDebuff;
       const rating=Number((periodFilter==='2026'
         ?periodBaseRating
         :(isOwnerPlayer(row.p)?Math.max(6.9,adjustedRating):adjustedRating)).toFixed(2));
@@ -978,11 +975,11 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
         ...row.s,days:unique.length,goals,assists,gp:goals+assists,
         saves:sum('saves'),conceded:sum('conceded'),ownGoals:sum('own_goals'),
         rating,
-        loyaltyBonus:periodFilter==='2026'?0:effects.loyaltyBonus,
-        absenceDebuff:periodFilter==='2026'?0:absenceDebuff,
-        absenceDays:periodFilter==='2026'?0:effects.absenceDays,
-        candidateDebuff:periodFilter==='2026'?0:(protectedAdmin?0:effects.candidateDebuff),
-        streakDays:periodFilter==='2026'?0:effects.streakDays
+        loyaltyBonus:periodFilter==='all'||periodFilter==='2026'?0:effects.loyaltyBonus,
+        absenceDebuff,
+        absenceDays:periodFilter==='all'||periodFilter==='2026'?0:effects.absenceDays,
+        candidateDebuff:periodFilter==='all'||periodFilter==='2026'?0:(protectedAdmin?0:effects.candidateDebuff),
+        streakDays:periodFilter==='all'||periodFilter==='2026'?0:effects.streakDays
       }};
     });
   },[rows,periodFilter,dateFrom,dateTo,dayPlayers,days,teams,games,archivedRows]);
