@@ -5,7 +5,7 @@ import activeWizardImage from './assets/wizard-approved.webp';
 import normalWizardImage from './assets/wizard-approved.webp';
 
 
-type Tab = 'home' | 'rating' | 'admin' | 'account';
+type Tab = 'home' | 'rating' | 'heroes' | 'admin' | 'account';
 type AdminSection = 'overview' | 'players' | 'days' | 'accounts' | 'moderation';
 
 type Engine = Window & {
@@ -939,7 +939,6 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
   useEffect(()=>{let alive=true;apiRequest('/api/rating-archives').then(data=>{if(alive)setArchives(Array.isArray(data)?data:[]);}).catch(error=>{if(alive)setArchiveError(error?.message||'Не удалось загрузить архивы');});return()=>{alive=false};},[]);
   const savedArchive=archives.find((item:any)=>item.archive_key==='2026');
   const archivedRows=Array.isArray(savedArchive?.snapshot)?savedArchive.snapshot.map((item:any)=>item?.p?.name==='Сергей Сергеев'?{...item,s:{...item.s,rating:7.18}}:item):[];
-  const bestHeroes2026=archivedRows.filter((item:any)=>(Number(item?.s?.days)||0)>9).sort((a:any,b:any)=>(Number(b?.s?.rating)||0)-(Number(a?.s?.rating)||0)).slice(0,15);
   const badgesByPlayer=new Map(playerBadges.map((badge:any)=>[String(badge.player_id),badge]));
   const scopedRows=useMemo(()=>{
     if(periodFilter==='all') return rows;
