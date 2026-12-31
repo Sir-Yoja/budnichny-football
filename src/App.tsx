@@ -211,12 +211,13 @@ export default function App(){
   const [navHiddenOnScroll,setNavHiddenOnScroll]=useState(false);
 
   useEffect(()=>{
-    if(dayModal!==null){
+    if(dayModal!==null||menu){
       setNavHiddenOnScroll(false);
       return;
     }
     let lastY=window.scrollY||document.documentElement.scrollTop||0;
     const handleScroll=(event?:Event)=>{
+      if(menu){setNavHiddenOnScroll(false);return;}
       const target=event?.target as HTMLElement|null;
       const targetY=target && target!==(document as unknown as HTMLElement) && typeof target.scrollTop==='number'
         ? target.scrollTop
@@ -233,7 +234,7 @@ export default function App(){
       window.removeEventListener('scroll',handleScroll);
       document.removeEventListener('scroll',handleScroll,true);
     };
-  },[dayModal]);
+  },[dayModal,menu]);
 
   const getEngine=()=>frame.current?.contentWindow as Engine|null;
   const refresh=useCallback(async()=>{
@@ -885,7 +886,7 @@ export default function App(){
         <button type="button" className={showAdminView?'active':''} aria-pressed={showAdminView} onClick={()=>setAdminView(true)}><Shield size={13}/> Админ</button>
         <button type="button" className={!showAdminView?'active user-active':''} aria-pressed={!showAdminView} onClick={()=>{setAdminView(false);setMenu(false);if(tab==='admin')setTab('home');}}><CircleUserRound size={13}/> Пользователь</button>
       </div>}
-      <button className="mobile-menu" onClick={()=>setMenu(v=>!v)}><Menu/></button>
+      <button className="mobile-menu" onClick={()=>{setNavHiddenOnScroll(false);setMenu(v=>!v)}}><Menu/></button>
     </header>
 
     <main className="content">
