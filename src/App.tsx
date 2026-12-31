@@ -1004,7 +1004,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
     if(!window.confirm(message))return;
     setArchiveBusy(true);setArchiveError('');
     try{
-      const snapshot=items.map((item:any)=>({p:{id:item.p.id,name:item.p.name,position:item.p.position||null,is_goalkeeper:!!item.p.is_goalkeeper},s:{...item.s}}));
+      const snapshot=rows.map((item:any)=>({p:{id:item.p.id,name:item.p.name,position:item.p.position||null,is_goalkeeper:!!item.p.is_goalkeeper},s:{...item.s}}));
       const saved=await apiPost('/api/admin/rating-archives',{archive_key:'2026',title:'Итоги 2026',rows:snapshot});
       setArchives((previous:any[])=>[saved,...previous.filter((item:any)=>item.archive_key!=='2026')]);
       setPeriodFilter('archive');
