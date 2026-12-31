@@ -1553,3 +1553,17 @@ body,button,input,select,textarea{font-family:'Manrope',Arial,sans-serif}
 @media(prefers-reduced-motion:reduce){
   .heroes-2026-snow span,.heroes-2026-title span:first-child,.heroes-2026-title span:last-child{animation:none!important}
 }
+
+
+/* Mobile navigation: keep the full first item visible and allow the menu to scroll. */
+@media(max-width:800px){
+  .topbar{position:sticky;z-index:120;}
+  .nav.open{
+    top:calc(100% + 8px);
+    max-height:calc(100dvh - 90px);
+    overflow-y:auto;
+    overscroll-behavior:contain;
+    padding:10px;
+    scrollbar-width:thin;
+  }
+}
