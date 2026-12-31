@@ -23,6 +23,8 @@ const SESSION_DAYS = 30;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
 
 app.disable('x-powered-by');
+// Express is behind the local Nginx reverse proxy.
+app.set('trust proxy', 'loopback');
 
 // Разрешаем браузерные запросы только с явно заданных адресов.
 // Для запросов с того же домена CORS не требуется.
@@ -42,6 +44,12 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.secure) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  // Start CSP in report-only mode to detect incompatibilities without breaking the live app.
+  res.setHeader('Content-Security-Policy-Report-Only', "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' https: data: blob:; font-src 'self' https: data:; connect-src 'self' https: wss:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'");
   next();
 });
 
@@ -56,6 +64,34 @@ app.use(cors({
   allowedHeaders: ['Content-Type']
 }));
 app.use(express.json({ limit: '1mb' }));
+
+// General API abuse protection: 180 requests per IP per minute.
+// Authentication endpoints keep their stricter dedicated limit as well.
+const apiRateBuckets = new Map();
+app.use('/api', (req, res, next) => {
+  const now = Date.now();
+  const key = req.ip || req.socket.remoteAddress || 'unknown';
+  const windowMs = 60 * 1000;
+  const limit = 180;
+  const bucket = apiRateBuckets.get(key);
+  const current = !bucket || now - bucket.startedAt >= windowMs
+    ? { startedAt: now, count: 0 }
+    : bucket;
+  current.count += 1;
+  apiRateBuckets.set(key, current);
+  if (apiRateBuckets.size > 5000) {
+    for (const [ip, entry] of apiRateBuckets) {
+      if (now - entry.startedAt >= windowMs) apiRateBuckets.delete(ip);
+    }
+  }
+  res.setHeader('RateLimit-Limit', String(limit));
+  res.setHeader('RateLimit-Remaining', String(Math.max(0, limit - current.count)));
+  if (current.count > limit) {
+    res.setHeader('Retry-After', '60');
+    return res.status(429).json({ error: 'rate_limited', message: 'Слишком много запросов. Попробуй через минуту.' });
+  }
+  next();
+});
 
 function getCookie(req, name) {
   const cookies = (req.headers.cookie || '').split(';');
