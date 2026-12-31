@@ -936,19 +936,6 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
   const [archiveError,setArchiveError]=useState('');
   useEffect(()=>{let alive=true;apiRequest('/api/rating-archives').then(data=>{if(alive)setArchives(Array.isArray(data)?data:[]);}).catch(error=>{if(alive)setArchiveError(error?.message||'Не удалось загрузить архивы');});return()=>{alive=false};},[]);
   const savedArchive=archives.find((item:any)=>item.archive_key==='2026');
-  const saveArchive=async()=>{
-    if(!isAdmin||archiveBusy)return;
-    const message=savedArchive?'Архив «Итоги 2026» уже существует. Перезаписать его текущей таблицей рейтинга?':'Сохранить текущую общую таблицу как архив «Итоги 2026»?';
-    if(!window.confirm(message))return;
-    setArchiveBusy(true);setArchiveError('');
-    try{
-      const snapshot=items.map((item:any)=>({p:{id:item.p.id,name:item.p.name,position:item.p.position||null,is_goalkeeper:!!item.p.is_goalkeeper},s:{...item.s}}));
-      const saved=await apiPost('/api/admin/rating-archives',{archive_key:'2026',title:'Итоги 2026',rows:snapshot});
-      setArchives((previous:any[])=>[saved,...previous.filter((item:any)=>item.archive_key!=='2026')]);
-      setPeriodFilter('archive');
-    }catch(error:any){setArchiveError(error?.message||'Не удалось сохранить архив');}
-    finally{setArchiveBusy(false);}
-  };
   const archivedRows=Array.isArray(savedArchive?.snapshot)?savedArchive.snapshot:[];
   const badgesByPlayer=new Map(playerBadges.map((badge:any)=>[String(badge.player_id),badge]));
   const scopedRows=useMemo(()=>{
@@ -1011,6 +998,19 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
     }
     return name;
   });
+  const saveArchive=async()=>{
+    if(!isAdmin||archiveBusy)return;
+    const message=savedArchive?'Архив «Итоги 2026» уже существует. Перезаписать его текущей таблицей рейтинга?':'Сохранить текущую общую таблицу как архив «Итоги 2026»?';
+    if(!window.confirm(message))return;
+    setArchiveBusy(true);setArchiveError('');
+    try{
+      const snapshot=items.map((item:any)=>({p:{id:item.p.id,name:item.p.name,position:item.p.position||null,is_goalkeeper:!!item.p.is_goalkeeper},s:{...item.s}}));
+      const saved=await apiPost('/api/admin/rating-archives',{archive_key:'2026',title:'Итоги 2026',rows:snapshot});
+      setArchives((previous:any[])=>[saved,...previous.filter((item:any)=>item.archive_key!=='2026')]);
+      setPeriodFilter('archive');
+    }catch(error:any){setArchiveError(error?.message||'Не удалось сохранить архив');}
+    finally{setArchiveBusy(false);}
+  };
   const confirmed=items.filter(x=>(Number(x.s.days)||0)>=3);
   const preliminary=items.filter(x=>(Number(x.s.days)||0)>0&&(Number(x.s.days)||0)<3);
   const inactive=periodFilter==='all'?items.filter(x=>(Number(x.s.days)||0)===0):[];
