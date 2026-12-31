@@ -931,9 +931,29 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
   const [periodFilter,setPeriodFilter]=useState('all');
   const [dateFrom,setDateFrom]=useState('');
   const [dateTo,setDateTo]=useState('');
+  const [archives,setArchives]=useState<any[]>([]);
+  const [archiveBusy,setArchiveBusy]=useState(false);
+  const [archiveError,setArchiveError]=useState('');
+  useEffect(()=>{let alive=true;apiRequest('/api/rating-archives').then(data=>{if(alive)setArchives(Array.isArray(data)?data:[]);}).catch(error=>{if(alive)setArchiveError(error?.message||'Не удалось загрузить архивы');});return()=>{alive=false};},[]);
+  const savedArchive=archives.find((item:any)=>item.archive_key==='2026');
+  const saveArchive=async()=>{
+    if(!isAdmin||archiveBusy)return;
+    const message=savedArchive?'Архив «Итоги 2026» уже существует. Перезаписать его текущей таблицей рейтинга?':'Сохранить текущую общую таблицу как архив «Итоги 2026»?';
+    if(!window.confirm(message))return;
+    setArchiveBusy(true);setArchiveError('');
+    try{
+      const snapshot=items.map((item:any)=>({p:{id:item.p.id,name:item.p.name,position:item.p.position||null,is_goalkeeper:!!item.p.is_goalkeeper},s:{...item.s}}));
+      const saved=await apiPost('/api/admin/rating-archives',{archive_key:'2026',title:'Итоги 2026',rows:snapshot});
+      setArchives((previous:any[])=>[saved,...previous.filter((item:any)=>item.archive_key!=='2026')]);
+      setPeriodFilter('archive');
+    }catch(error:any){setArchiveError(error?.message||'Не удалось сохранить архив');}
+    finally{setArchiveBusy(false);}
+  };
+  const archivedRows=Array.isArray(savedArchive?.snapshot)?savedArchive.snapshot:[];
   const badgesByPlayer=new Map(playerBadges.map((badge:any)=>[String(badge.player_id),badge]));
   const scopedRows=useMemo(()=>{
     if(periodFilter==='all') return rows;
+    if(periodFilter==='archive') return archivedRows;
     const today=new Date();today.setHours(0,0,0,0);
     const localKey=(value:Date)=>`${value.getFullYear()}-${String(value.getMonth()+1).padStart(2,'0')}-${String(value.getDate()).padStart(2,'0')}`;
     const periodStart=new Date(today);periodStart.setDate(periodStart.getDate()-(periodFilter==='7'?6:29));
@@ -976,7 +996,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
         streakDays:periodFilter==='2026'?0:effects.streakDays
       }};
     });
-  },[rows,periodFilter,dateFrom,dateTo,dayPlayers,days,teams,games]);
+  },[rows,periodFilter,dateFrom,dateTo,dayPlayers,days,teams,games,archivedRows]);
   const items=[...scopedRows].sort((a,b)=>{
     const name=(a.p.name||'').localeCompare(b.p.name||'','ru',{sensitivity:'base'});
     if(sort==='name') return name;
@@ -1013,7 +1033,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
     </div>
     {list.map((x,i)=><button className={`rating-row rating-row-11${periodFilter==='all'&&showRank&&isAdmin&&!x.p.debuff_enabled&&x.s.candidateDebuff>0?' rating-row-debuff-candidate':''}`} key={x.p.id} onClick={()=>onPlayer(x.p.id)}>
       <span className="rank">{showRank?i+1:'—'}</span>
-      <span className="player-name"><span><span className="player-name-text">{x.p.name}</span>{periodFilter!=='2026'&&<>{(()=>{const badge:any=badgesByPlayer.get(String(x.p.id));return <span className="player-account-badges">{badge?.is_admin&&<span className="player-account-alpha-omega" title="Администратор лиги — Альфа и Омега" aria-label="Администратор лиги — Альфа и Омега">ΑΩ</span>}{(badge?.auth_provider==='telegram'||badge?.auth_provider==='email')&&!badge?.is_admin&&<span className="player-account-telegram" title="Пользователь авторизован" aria-label="Пользователь авторизован"><Zap size={14} strokeWidth={3}/></span>}</span>})()}{x.s.loyaltyBonus>0&&<span title={`Баф за непрерывную серию посещений: +${x.s.loyaltyBonus.toFixed(2)} к рейтингу`} aria-label="Баф за лояльность" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#f0c45e',fontSize:15,fontWeight:900,lineHeight:1,verticalAlign:'middle',textShadow:'0 0 8px rgba(240,190,75,.55)'}}>★</span>}{x.s.absenceDebuff>0&&<span title={`Дебафф за отсутствие ${x.s.absenceDays} дней: −${x.s.absenceDebuff.toFixed(2)}`} aria-label="Дебафф за отсутствие" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#df8b79',fontSize:12,lineHeight:1,verticalAlign:'middle'}}>▼</span>}</>}</span><small>{x.p.position||'Игрок'}{x.p.is_goalkeeper?' · Вратарь':''}</small></span>
+      <span className="player-name"><span><span className="player-name-text">{x.p.name}</span>{periodFilter!=='2026'&&periodFilter!=='archive'&&<>{(()=>{const badge:any=badgesByPlayer.get(String(x.p.id));return <span className="player-account-badges">{badge?.is_admin&&<span className="player-account-alpha-omega" title="Администратор лиги — Альфа и Омега" aria-label="Администратор лиги — Альфа и Омега">ΑΩ</span>}{(badge?.auth_provider==='telegram'||badge?.auth_provider==='email')&&!badge?.is_admin&&<span className="player-account-telegram" title="Пользователь авторизован" aria-label="Пользователь авторизован"><Zap size={14} strokeWidth={3}/></span>}</span>})()}{x.s.loyaltyBonus>0&&<span title={`Баф за непрерывную серию посещений: +${x.s.loyaltyBonus.toFixed(2)} к рейтингу`} aria-label="Баф за лояльность" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#f0c45e',fontSize:15,fontWeight:900,lineHeight:1,verticalAlign:'middle',textShadow:'0 0 8px rgba(240,190,75,.55)'}}>★</span>}{x.s.absenceDebuff>0&&<span title={`Дебафф за отсутствие ${x.s.absenceDays} дней: −${x.s.absenceDebuff.toFixed(2)}`} aria-label="Дебафф за отсутствие" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',marginLeft:5,color:'#df8b79',fontSize:12,lineHeight:1,verticalAlign:'middle'}}>▼</span>}</>}</span><small>{x.p.position||'Игрок'}{x.p.is_goalkeeper?' · Вратарь':''}</small></span>
       <span>{x.p.position||'Игрок'}</span>
       <span>{x.s.days}</span><span>{x.s.goals}</span><span>{x.s.assists}</span><strong>{x.s.gp}</strong>
       <span>{x.s.saves}</span><span>{x.s.conceded}</span><span>{x.s.ownGoals}</span><b className="rating-value">{x.s.days?Number(x.s.rating).toFixed(2):'—'}</b>
@@ -1021,17 +1041,22 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
     {!list.length&&<div className="rating-empty-state">В этой категории пока нет игроков.</div>}
   </div>;
   return <section className="page rating-page">
-    <div className="section-head rating-intro"><div><h2>Рейтинг игроков</h2><p>{periodFilter==='all'?'В основной рейтинг попадают игроки после 3 игровых дней. До этого рейтинг предварительный.':periodFilter==='2026'?'За 2026 год: 3 и более игровых дней — подтверждённый рейтинг, 1–2 дня — предварительный. Без учёта бафов, дебаффов и статусных значков.':'За выбранный период все игроки отображаются в едином списке; деления на предварительный и подтверждённый рейтинг нет.'}</p></div></div>
+    <div className="section-head rating-intro"><div><h2>Рейтинг игроков</h2><p>{periodFilter==='all'?'В основной рейтинг попадают игроки после 3 игровых дней. До этого рейтинг предварительный.':periodFilter==='archive'?'Сохранённый снимок таблицы. Все значения перенесены как числа и не пересчитываются.':periodFilter==='2026'?'За 2026 год: 3 и более игровых дней — подтверждённый рейтинг, 1–2 дня — предварительный. Без учёта бафов, дебаффов и статусных значков.':'За выбранный период все игроки отображаются в едином списке; деления на предварительный и подтверждённый рейтинг нет.'}</p></div></div>
     <div className="rating-period-bar">
       <label className="rating-period-label" htmlFor="rating-period">Период</label>
-      <div className="rating-period-select-wrap"><select id="rating-period" className="rating-period-select" value={periodFilter} onChange={e=>setPeriodFilter(e.target.value)}><option value="all">Весь сезон</option><option value="2026">2026 год</option><option value="7">Последние 7 дней</option><option value="30">Последние 30 дней</option><option value="custom">Выбрать даты</option></select><span className="rating-period-chevron">⌄</span></div>
+      <div className="rating-period-select-wrap"><select id="rating-period" className="rating-period-select" value={periodFilter} onChange={e=>setPeriodFilter(e.target.value)}><option value="all">Весь сезон</option><option value="2026">2026 год · расчёт</option>{savedArchive&&<option value="archive">Итоги 2026 · архив</option>}<option value="7">Последние 7 дней</option><option value="30">Последние 30 дней</option><option value="custom">Выбрать даты</option></select><span className="rating-period-chevron">⌄</span></div>
       {periodFilter==='custom'&&<div className="rating-date-range"><label>С <input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/></label><label>По <input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}/></label></div>}
     </div>
+    {isAdmin&&<div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',margin:'0 0 14px'}}>
+      <button type="button" className="primary-btn" disabled={archiveBusy} onClick={saveArchive}>{archiveBusy?'СОХРАНЯЮ…':savedArchive?'Обновить архив «Итоги 2026»':'Создать архив «Итоги 2026»'}</button>
+      {savedArchive&&<span className="muted">Сохранён {formatDateTime(savedArchive.captured_at)}</span>}
+      {archiveError&&<span className="error">{archiveError}</span>}
+    </div>}
     <div className="rating-filters">{filters.map(([key,label,icon])=><button key={key} className={sort===key?'rating-filter active':'rating-filter'} onClick={()=>setSort(key)}><Icon name={icon} size={22}/><span>{label}</span></button>)}</div>
-    {periodFilter==='all'||periodFilter==='2026'?<>
-      <div className="rating-group-head"><div><h3>{periodFilter==='2026'?'Подтверждённый рейтинг · 2026':'Подтверждённый рейтинг'}</h3><p>3 и более игровых дней · игроки ранжируются в основном зачёте</p></div><span className="rating-group-count">{confirmed.length} игроков</span></div>
+    {periodFilter==='all'||periodFilter==='2026'||periodFilter==='archive'?<>
+      <div className="rating-group-head"><div><h3>{periodFilter==='2026'?'Подтверждённый рейтинг · 2026':periodFilter==='archive'?'Итоги 2026 · подтверждённый рейтинг':'Подтверждённый рейтинг'}</h3><p>3 и более игровых дней · игроки ранжируются в основном зачёте</p></div><span className="rating-group-count">{confirmed.length} игроков</span></div>
       {renderTable(confirmed,true)}
-      <div className="rating-group-head rating-group-preliminary"><div><h3>{periodFilter==='2026'?'Предварительный рейтинг · 2026':'Предварительный рейтинг'}</h3><p>1–2 игровых дня · оценки видны, но игроки не занимают места в основном рейтинге</p></div><span className="rating-group-count">{preliminary.length} игроков</span></div>
+      <div className="rating-group-head rating-group-preliminary"><div><h3>{periodFilter==='2026'?'Предварительный рейтинг · 2026':periodFilter==='archive'?'Итоги 2026 · предварительный рейтинг':'Предварительный рейтинг'}</h3><p>1–2 игровых дня · оценки видны, но игроки не занимают места в основном рейтинге</p></div><span className="rating-group-count">{preliminary.length} игроков</span></div>
       {renderTable(preliminary,false)}
       {periodFilter==='all'&&inactive.length>0&&<><div className="rating-group-head rating-group-inactive"><div><h3>Пока без игровых дней</h3><p>Игроки есть в базе, но ещё не участвовали в сохранённых игровых днях</p></div><span className="rating-group-count">{inactive.length} игроков</span></div>{renderTable(inactive,false)}</>}
     </>:<>
