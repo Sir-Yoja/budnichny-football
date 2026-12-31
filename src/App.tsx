@@ -865,7 +865,7 @@ export default function App(){
       ?Math.max(0,Number(p.debuff_amount)|| (p.debuff_enabled?effects.totalDebuff:0))
       :0;
     const adjustedRating=base+effects.loyaltyBonus-absenceDebuff;
-    const s={goals,assists,gp:goals+assists,conceded,saves,ownGoals,days:dailyRows.length,baseRating:base,loyaltyBonus:effects.loyaltyBonus,absenceDebuff,absenceDays:effects.absenceDays,candidateDebuff:protectedAdmin?0:effects.candidateDebuff,streakDays:effects.streakDays,rating:Number((isOwnerPlayer(p)?Math.max(7,adjustedRating):adjustedRating).toFixed(2))};
+    const s={goals,assists,gp:goals+assists,conceded,saves,ownGoals,days:dailyRows.length,baseRating:base,loyaltyBonus:effects.loyaltyBonus,absenceDebuff,absenceDays:effects.absenceDays,candidateDebuff:protectedAdmin?0:effects.candidateDebuff,streakDays:effects.streakDays,rating:Number((isOwnerPlayer(p)?Math.max(6.9,adjustedRating):adjustedRating).toFixed(2))};
     return {p,s};
   }).sort((a,b)=>(b.s.rating||0)-(a.s.rating||0)),[players,dayPlayers,games,teams,days,ready,playerAccountBadges]);
 
@@ -963,7 +963,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
       // with no current loyalty, debuff, or administrator-specific adjustment.
       const rating=Number((periodFilter==='2026'
         ?periodBaseRating
-        :(isOwnerPlayer(row.p)?Math.max(7,adjustedRating):adjustedRating)).toFixed(2));
+        :(isOwnerPlayer(row.p)?Math.max(6.9,adjustedRating):adjustedRating)).toFixed(2));
       const goals=sum('goals'),assists=sum('assists');
       return {...row,s:{
         ...row.s,days:unique.length,goals,assists,gp:goals+assists,
@@ -1726,7 +1726,7 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,is
       ?Math.max(0,Number(player.debuff_amount)|| (player.debuff_enabled?effects.totalDebuff:0))
       :0;
    const adjustedOverall=baseOverall+effects.loyaltyBonus-absenceDebuff;
-   const overall=Number((isOwnerPlayer(player)?Math.max(7,adjustedOverall):adjustedOverall).toFixed(2));
+   const overall=Number((isOwnerPlayer(player)?Math.max(6.9,adjustedOverall):adjustedOverall).toFixed(2));
    return <div className="modal-backdrop profile-backdrop">
     <div className="modal-card profile-card">
       <button className="modal-x" onClick={onClose} aria-label="Закрыть"><X/></button>
