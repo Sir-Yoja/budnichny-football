@@ -486,6 +486,20 @@ app.get('/api/league', async (req, res) => {
 });
 
 
+// Public, immutable historical rating snapshots.
+app.get('/api/rating-archives', async (req, res) => {
+  try {
+    const result = await db.query(
+      'SELECT archive_key, title, snapshot, captured_at FROM public.rating_archives ORDER BY captured_at DESC'
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Rating archives loading failed:', error.message);
+    res.status(500).json({ error: 'rating_archives_loading_failed' });
+  }
+});
+
 /**
  * Минимальный account API. Данные профиля и заявок доступны только
  * владельцу сессии; административные поля и чужие записи не раскрываются.
@@ -494,6 +508,31 @@ app.get('/api/league', async (req, res) => {
 /** Administrative endpoints: every route requires the owner account and a
  * verified, session-bound email challenge. No generic table access is exposed.
  */
+
+app.post('/api/admin/rating-archives', requireAuth, requireAdmin, async (req, res) => {
+  const { archive_key, title, rows } = req.body || {};
+  if (typeof archive_key !== 'string' || !/^[a-z0-9_-]{1,40}$/.test(archive_key) ||
+      typeof title !== 'string' || !title.trim() || title.length > 100 ||
+      !Array.isArray(rows) || rows.length < 1 || rows.length > 500) {
+    return res.status(400).json({ error: 'invalid_rating_archive' });
+  }
+  try {
+    const result = await db.query(`
+      INSERT INTO public.rating_archives (archive_key, title, snapshot, captured_by)
+      VALUES ($1, $2, $3::jsonb, $4)
+      ON CONFLICT (archive_key) DO UPDATE
+        SET title = EXCLUDED.title,
+            snapshot = EXCLUDED.snapshot,
+            captured_by = EXCLUDED.captured_by,
+            captured_at = NOW()
+      RETURNING archive_key, title, snapshot, captured_at
+    `, [archive_key, title.trim(), JSON.stringify(rows), req.auth.email || null]);
+    res.status(201).json(result.rows[0]);
+  } catch (error) {
+    console.error('Rating archive save failed:', error.message);
+    res.status(500).json({ error: 'rating_archive_save_failed' });
+  }
+});
 
 app.get('/api/admin/history', requireAuth, requireAdmin, async (req, res) => {
   const section = req.query.section;
