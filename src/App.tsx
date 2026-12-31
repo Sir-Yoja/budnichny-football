@@ -936,7 +936,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
   const [archiveError,setArchiveError]=useState('');
   useEffect(()=>{let alive=true;apiRequest('/api/rating-archives').then(data=>{if(alive)setArchives(Array.isArray(data)?data:[]);}).catch(error=>{if(alive)setArchiveError(error?.message||'Не удалось загрузить архивы');});return()=>{alive=false};},[]);
   const savedArchive=archives.find((item:any)=>item.archive_key==='2026');
-  const archivedRows=Array.isArray(savedArchive?.snapshot)?savedArchive.snapshot:[];
+  const archivedRows=Array.isArray(savedArchive?.snapshot)?savedArchive.snapshot.map((item:any)=>item?.p?.name==='Сергей Сергеев'?{...item,s:{...item.s,rating:7.18}}:item):[];
   const badgesByPlayer=new Map(playerBadges.map((badge:any)=>[String(badge.player_id),badge]));
   const scopedRows=useMemo(()=>{
     if(periodFilter==='all') return rows;
