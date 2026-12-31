@@ -876,6 +876,7 @@ export default function App(){
       <nav className={menu?'nav open':'nav'}>
         <button className={tab==='home'?'active':''} onClick={()=>{setTab('home');setMenu(false)}}>Игровые дни</button>
         <button className={tab==='rating'?'active':''} onClick={()=>{setTab('rating');setMenu(false)}}>Рейтинг</button>
+        <button className={tab==='heroes'?'active heroes-nav':''} onClick={()=>{setTab('heroes');setMenu(false)}}>🎄 Герои 2026 года ✨</button>
          <button className={tab==='account'?'active':''} onClick={()=>{setTab('account');setMenu(false)}}><CircleUserRound size={16}/> {session?'Кабинет':'Войти'}</button>
         {!showAdminView&&<button onClick={()=>{setLoginOpen(true);setMenu(false)}}><Shield size={16}/> Администратор</button>}
         {showAdminView&&<button className={tab==='admin'?'active':''} onClick={()=>{setTab('admin');setMenu(false)}}><Shield size={16}/> Админка</button>}
@@ -894,6 +895,7 @@ export default function App(){
       </div>}
       {tab==='home' && <Home days={days} teams={teams} dayPlayers={dayPlayers} games={games} onOpen={openDay} ready={ready}/>} 
       {tab==='rating' && <Rating rows={rating} icons={icons} playerBadges={playerAccountBadges} isAdmin={showAdminView} sort={ratingSort} setSort={setRatingSort} onPlayer={openProfile} days={days} teams={teams} games={games} dayPlayers={dayPlayers}/>}
+      {tab==='heroes' && <Heroes2026 icons={icons} onPlayer={openProfile}/>} 
       {tab==='account' && <AccountPage session={session} adminVerified={adminVerified} onLogout={logout} players={players} days={days} games={games} teams={teams} dayPlayers={dayPlayers} icons={icons} engine={getEngine()} onLoginSocial={async(provider)=>{const w=await waitForEngine();const result=await w.sb!.auth.signInWithOAuth({provider:provider as any,options:{redirectTo:window.location.origin+window.location.pathname,skipBrowserRedirect:true}});if(result.error)throw result.error;const authUrl=result.data?.url;if(!authUrl)throw new Error('Supabase не вернул ссылку для входа через Telegram.');window.location.assign(authUrl);}} onAdminLogin={()=>setLoginOpen(true)} onRefresh={refresh}/>} 
       {tab==='admin' && showAdminView && <Admin session={session} verified={adminVerified} stats={stats} section={adminSection} setSection={setAdminSection} onLogin={()=>setLoginOpen(true)} onLogout={logout} players={players} days={days} teams={teams} games={games} dayPlayers={dayPlayers} onAdd={()=>setNewPlayerOpen(true)} onEdit={setEditingPlayer} onDelete={deletePlayer} onOpenDay={openDay} onEditDay={openEdit} onQuickEntry={()=>setQuickEntryOpen(true)} onRefresh={refresh} onAddDay={openAddGameDay} onDeleteDay={deleteGameDay} onDisableAllDebuffs={disableAllDebuffs} bulkDebuffBusy={bulkDebuffBusy} engine={getEngine()}/>} 
     </main>
@@ -1064,14 +1066,19 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
       <div className="rating-group-head"><div><h3>Рейтинг за выбранный период</h3><p>Все игроки, участвовавшие в играх за этот период, в едином списке</p></div><span className="rating-group-count">{periodItems.length} игроков</span></div>
       {renderTable(periodItems,true)}
     </>}
-    {savedArchive&&<>
-      <div className="rating-group-head" style={{marginTop:34}}>
-        <div><h3>ЛУЧШИЕ ГЕРОИ 2026</h3><p>Топ-15 по рейтингу · более 9 игровых дней · данные из архива «Итоги 2026»</p></div>
-        <span className="rating-group-count">{bestHeroes2026.length} игроков</span>
-      </div>
-      {renderTable(bestHeroes2026,true)}
-    </>}
   </section>;
+}
+function Heroes2026({icons,onPlayer}:{icons:Record<string,string>;onPlayer:(id:any)=>void}){
+ const [archive,setArchive]=useState<any>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
+ useEffect(()=>{let alive=true;apiRequest('/api/rating-archives').then(data=>{if(alive){setArchive(Array.isArray(data)?data.find((item:any)=>item.archive_key==='2026')||null:null);setLoading(false);}}).catch(e=>{if(alive){setError(e?.message||'Не удалось загрузить итоги');setLoading(false);}});return()=>{alive=false};},[]);
+ const rows=(Array.isArray(archive?.snapshot)?archive.snapshot:[]).map((item:any)=>item?.p?.name==='Сергей Сергеев'?{...item,s:{...item.s,rating:7.18}}:item).filter((item:any)=>(Number(item?.s?.days)||0)>9).sort((a:any,b:any)=>(Number(b?.s?.rating)||0)-(Number(a?.s?.rating)||0)).slice(0,15);
+ const Icon=({name,size=40}:{name:string;size?:number})=>icons[name]?<img className="rating-icon-img" src={icons[name]} style={{width:size,height:size}} alt="" aria-hidden="true"/>:<span className="rating-icon-fallback"/>;
+ return <section className="page rating-page heroes-2026-page"><div className="section-head rating-intro"><div><h2>🎄 ЛУЧШИЕ ГЕРОИ 2026 ✨</h2><p>Топ-15 игроков года · не менее 10 игровых дней · рейтинг из сохранённых итогов 2026</p></div></div>
+ {loading?<div className="loading">Загружаем итоги 2026…</div>:error?<div className="error">{error}</div>:!archive?<div className="rating-empty-state">Архив «Итоги 2026» ещё не создан.</div>:<><div className="rating-group-head"><div><h3>ГЕРОИ ГОДА</h3><p>Игроки отсортированы по рейтингу</p></div><span className="rating-group-count">{rows.length} игроков</span></div><div className="rating-table">
+ <div className="rating-head rating-head-icons"><span>#</span><span>Игрок</span><span>Позиция</span><span>Игровые дни</span><span className="rating-col-icon"><Icon name="goal"/><em>Гол</em></span><span className="rating-col-icon"><Icon name="pass"/><em>Пас</em></span><span className="rating-col-icon"><Icon name="gp"/><em>Г+П</em></span><span className="rating-col-icon"><Icon name="saves"/><em>Сейвы</em></span><span className="rating-col-icon"><Icon name="conceded"/><em>Пропустил</em></span><span className="rating-col-icon"><Icon name="own"/><em>Автогол</em></span><span className="rating-col-icon"><Icon name="rating"/><em>Рейтинг</em></span></div>
+ {rows.map((x:any,i:number)=><button className="rating-row rating-row-11" key={x.p.id} onClick={()=>onPlayer(x.p.id)}><span className="rank">{i+1}</span><span className="player-name"><span className="player-name-text">{x.p.name}</span><small>{x.p.position||'Игрок'}{x.p.is_goalkeeper?' · Вратарь':''}</small></span><span>{x.p.position||'Игрок'}</span><span>{x.s.days}</span><span>{x.s.goals||0}</span><span>{x.s.assists||0}</span><strong>{x.s.gp||((Number(x.s.goals)||0)+(Number(x.s.assists)||0))}</strong><span>{x.s.saves||0}</span><span>{x.s.conceded||0}</span><span>{x.s.ownGoals||0}</span><b className="rating-value">{Number(x.s.rating).toFixed(2)}</b></button>)}
+ {!rows.length&&<div className="rating-empty-state">Пока нет игроков, подходящих под условия отбора.</div>}</div></>}
+ </section>;
 }
 function PlayerAuthInfoModal({engine,userId,onClose}:{engine:any;userId:string;onClose:()=>void}){
  const [info,setInfo]=useState<any>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
