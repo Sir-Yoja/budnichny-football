@@ -117,6 +117,13 @@ const uniqueEntriesByGameDay=(rows:any[])=>{
   }
   return [...byDay.values()];
 };
+const uniqueCompletedEntriesByGameDay=(rows:any[],dayList:any[],gameList:any[])=>{
+  const completedRows=(rows||[]).filter((row:any)=>{
+    const day=(dayList||[]).find((item:any)=>String(item.id)===String(row.game_day_id));
+    return !!day&&day.attendance_entry_complete!==false&&(gameList||[]).some((game:any)=>String(game.game_day_id)===String(row.game_day_id));
+  });
+  return uniqueEntriesByGameDay(completedRows);
+};
 
 const calculateTeamResultsForDay=(gameDayId:any,teamId:any,gameList:any[]=[] )=>{
   let wins=0,losses=0,draws=0,played=0;
@@ -841,7 +848,7 @@ export default function App(){
   const stats=useMemo(()=>({players:players.length,days:days.length,games:games.length,participants:dayPlayers.length}),[players,days,games,dayPlayers]);
   const rating=useMemo(()=>players.map(p=>{
     const entries=dayPlayers.filter((x:any)=>String(x.player_id)===String(p.id));
-    const dailyRows=uniqueEntriesByGameDay(entries);
+    const dailyRows=uniqueCompletedEntriesByGameDay(entries,days,games);
     const sum=(field:string)=>dailyRows.reduce((total:number,row:any)=>total+(Number(row[field])||0),0);
     const goals=sum('goals');
     const assists=sum('assists');
@@ -938,7 +945,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
         const date=String(day?.game_date||'').slice(0,10);
         return date&&date>=from&&date<=to;
       });
-      const unique=uniqueEntriesByGameDay(entries);
+      const unique=uniqueCompletedEntriesByGameDay(entries,days,games);
       const sum=(key:string)=>unique.reduce((total:number,entry:any)=>total+(Number(entry[key])||0),0);
       const dayRatings=unique.map((entry:any)=>calculateDailyRating(entry,[row.p],games,teams,days));
       const periodBaseRating=dayRatings.length?Math.round((dayRatings.reduce((x:number,y:number)=>x+y,0)/dayRatings.length)*100)/100:0;
@@ -1698,7 +1705,7 @@ function PlayerProfileModal({player,days,teams,dayPlayers,games,icons,onClose,is
   const toggleCancelledDay=async()=>{if(cancelledBusy)return;setCancelledBusy(true);setCancelledError('');try{await onToggleCancelledDay(Number(player.id),!cancelledToday);}catch(error:any){setCancelledError(error?.message||'Не удалось сохранить отметку.');}finally{setCancelledBusy(false);}};
   const toggleDebuff=async()=>{if(debuffBusy)return;setDebuffBusy(true);setDebuffError('');try{await onToggleDebuff(Number(player.id),!player.debuff_enabled);}catch(error:any){setDebuffError(error?.message||'Не удалось изменить дебафф.');}finally{setDebuffBusy(false);}};
   const icon=(name:string,size=28)=>icons[name]?<img className="profile-icon" src={icons[name]} style={{width:size,height:size}} alt=""/>:<span className="profile-icon-fallback">•</span>;
-  const entries:any[]=uniqueEntriesByGameDay(dayPlayers.filter(x=>String(x.player_id)===String(player.id)));
+  const entries:any[]=uniqueCompletedEntriesByGameDay(dayPlayers.filter(x=>String(x.player_id)===String(player.id)),days,games);
    const playedDays=entries.length;
    const totals={
      goals:entries.reduce((s,x)=>s+(+x.goals||0),0),
