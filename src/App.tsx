@@ -937,6 +937,7 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
   useEffect(()=>{let alive=true;apiRequest('/api/rating-archives').then(data=>{if(alive)setArchives(Array.isArray(data)?data:[]);}).catch(error=>{if(alive)setArchiveError(error?.message||'Не удалось загрузить архивы');});return()=>{alive=false};},[]);
   const savedArchive=archives.find((item:any)=>item.archive_key==='2026');
   const archivedRows=Array.isArray(savedArchive?.snapshot)?savedArchive.snapshot.map((item:any)=>item?.p?.name==='Сергей Сергеев'?{...item,s:{...item.s,rating:7.18}}:item):[];
+  const bestHeroes2026=archivedRows.filter((item:any)=>(Number(item?.s?.days)||0)>9).sort((a:any,b:any)=>(Number(b?.s?.rating)||0)-(Number(a?.s?.rating)||0)).slice(0,15);
   const badgesByPlayer=new Map(playerBadges.map((badge:any)=>[String(badge.player_id),badge]));
   const scopedRows=useMemo(()=>{
     if(periodFilter==='all') return rows;
@@ -1062,6 +1063,13 @@ function Rating({rows,icons,playerBadges,isAdmin,sort,setSort,onPlayer,days,team
     </>:<>
       <div className="rating-group-head"><div><h3>Рейтинг за выбранный период</h3><p>Все игроки, участвовавшие в играх за этот период, в едином списке</p></div><span className="rating-group-count">{periodItems.length} игроков</span></div>
       {renderTable(periodItems,true)}
+    </>}
+    {savedArchive&&<>
+      <div className="rating-group-head" style={{marginTop:34}}>
+        <div><h3>ЛУЧШИЕ ГЕРОИ 2026</h3><p>Топ-15 по рейтингу · более 9 игровых дней · данные из архива «Итоги 2026»</p></div>
+        <span className="rating-group-count">{bestHeroes2026.length} игроков</span>
+      </div>
+      {renderTable(bestHeroes2026,true)}
     </>}
   </section>;
 }
