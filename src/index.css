@@ -1567,3 +1567,32 @@ body,button,input,select,textarea{font-family:'Manrope',Arial,sans-serif}
     scrollbar-width:thin;
   }
 }
+
+/* Mobile nav: keep the full menu below the phone status bar and inside the viewport */
+@media(max-width:800px){
+  .topbar .nav.open{
+    position:fixed!important;
+    top:calc(env(safe-area-inset-top, 0px) + 82px)!important;
+    left:10px!important;
+    right:auto!important;
+    width:min(320px,calc(100vw - 20px))!important;
+    max-width:calc(100vw - 20px)!important;
+    max-height:calc(100dvh - env(safe-area-inset-top, 0px) - 170px)!important;
+    overflow-y:auto!important;
+    overflow-x:hidden!important;
+    box-sizing:border-box!important;
+    padding:10px!important;
+    z-index:300!important;
+  }
+  .topbar .nav.open button,
+  .topbar .nav.open button.heroes-nav{
+    display:flex!important;
+    width:100%!important;
+    min-width:0!important;
+    max-width:100%!important;
+    box-sizing:border-box!important;
+    white-space:normal!important;
+    overflow-wrap:anywhere!important;
+    margin-left:0!important;
+  }
+}
