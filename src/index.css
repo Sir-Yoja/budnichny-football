@@ -1451,3 +1451,105 @@ body,button,input,select,textarea{font-family:'Manrope',Arial,sans-serif}
   box-shadow:0 10px 28px rgba(0,0,0,.22);
 }
 @media(max-width:600px){.heroes-2026-banner{border-radius:9px;}}
+
+
+/* Heroes 2026 — branded title with gently rotating snowflakes */
+.heroes-2026-heading{
+  position:relative;
+  isolation:isolate;
+  width:min(100%,1040px);
+  min-height:250px;
+  margin:8px auto 28px;
+  padding:34px 18px 26px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  overflow:hidden;
+  text-align:center;
+}
+.heroes-2026-heading>p{
+  position:relative;
+  z-index:2;
+  margin:20px auto 0;
+  max-width:700px;
+  color:#c0ccd3;
+  font:500 clamp(13px,1.8vw,18px)/1.5 Manrope,Arial,sans-serif;
+}
+.heroes-2026-title{
+  position:relative;
+  z-index:2;
+  width:max-content;
+  max-width:100%;
+  margin:0 auto;
+}
+.heroes-2026-title span:first-child{
+  font-family:'Cormorant Garamond',Georgia,serif!important;
+  font-size:clamp(42px,6.5vw,82px)!important;
+  font-weight:600!important;
+  line-height:1.02!important;
+  letter-spacing:.16em!important;
+  padding-left:.16em;
+  background:linear-gradient(112deg,#b9c8ce 0%,#e8e5d8 25%,#fffdf3 43%,#fff 50%,#e8e5d8 58%,#c4a85d 82%,#e8e5d8 100%);
+  background-size:230% 100%;
+  background-position:100% 50%;
+  -webkit-background-clip:text;
+  background-clip:text;
+  -webkit-text-fill-color:transparent;
+  animation:heroGoldShimmer 7s ease-in-out infinite;
+}
+.heroes-2026-title span:last-child{
+  font-family:'Cormorant Garamond',Georgia,serif!important;
+  font-size:clamp(86px,12vw,150px)!important;
+  font-weight:700!important;
+  line-height:.82!important;
+  letter-spacing:.045em!important;
+  background:linear-gradient(112deg,#c6ad6a 0%,#eee5c9 23%,#fffdf3 42%,#fff 50%,#eee5c9 58%,#c6a85d 82%,#eee5c9 100%);
+  background-size:230% 100%;
+  background-position:100% 50%;
+  -webkit-background-clip:text;
+  background-clip:text;
+  -webkit-text-fill-color:transparent;
+  animation:heroGoldShimmer 7s ease-in-out infinite;
+  filter:drop-shadow(0 4px 0 rgba(12,23,29,.65)) drop-shadow(0 10px 18px rgba(0,0,0,.42));
+}
+.heroes-2026-snow{position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden}
+.heroes-2026-snow span{
+  position:absolute;
+  top:-12%;
+  left:var(--snow-x);
+  color:rgba(235,246,255,.82);
+  font-size:var(--snow-size);
+  text-shadow:0 0 9px rgba(191,224,255,.7);
+  animation:heroesSnowSpin var(--snow-time) linear infinite;
+  animation-delay:var(--snow-delay);
+}
+.heroes-2026-snow span:nth-child(1){--snow-x:5%;--snow-size:18px;--snow-time:13s;--snow-delay:-2s}
+.heroes-2026-snow span:nth-child(2){--snow-x:13%;--snow-size:12px;--snow-time:17s;--snow-delay:-8s}
+.heroes-2026-snow span:nth-child(3){--snow-x:22%;--snow-size:22px;--snow-time:15s;--snow-delay:-5s}
+.heroes-2026-snow span:nth-child(4){--snow-x:31%;--snow-size:14px;--snow-time:19s;--snow-delay:-12s}
+.heroes-2026-snow span:nth-child(5){--snow-x:42%;--snow-size:17px;--snow-time:14s;--snow-delay:-4s}
+.heroes-2026-snow span:nth-child(6){--snow-x:51%;--snow-size:11px;--snow-time:18s;--snow-delay:-10s}
+.heroes-2026-snow span:nth-child(7){--snow-x:60%;--snow-size:20px;--snow-time:16s;--snow-delay:-6s}
+.heroes-2026-snow span:nth-child(8){--snow-x:69%;--snow-size:13px;--snow-time:20s;--snow-delay:-14s}
+.heroes-2026-snow span:nth-child(9){--snow-x:78%;--snow-size:19px;--snow-time:15s;--snow-delay:-3s}
+.heroes-2026-snow span:nth-child(10){--snow-x:87%;--snow-size:12px;--snow-time:18s;--snow-delay:-9s}
+.heroes-2026-snow span:nth-child(11){--snow-x:95%;--snow-size:21px;--snow-time:16s;--snow-delay:-7s}
+.heroes-2026-snow span:nth-child(12){--snow-x:36%;--snow-size:10px;--snow-time:22s;--snow-delay:-16s}
+.heroes-2026-snow span:nth-child(13){--snow-x:73%;--snow-size:15px;--snow-time:19s;--snow-delay:-11s}
+.heroes-2026-snow span:nth-child(14){--snow-x:57%;--snow-size:9px;--snow-time:21s;--snow-delay:-13s}
+@keyframes heroesSnowSpin{
+  0%{transform:translate3d(0,-20px,0) rotate(0deg);opacity:0}
+  10%{opacity:.9}
+  90%{opacity:.75}
+  100%{transform:translate3d(24px,300px,0) rotate(540deg);opacity:0}
+}
+@media(max-width:600px){
+  .heroes-2026-heading{min-height:190px;padding:24px 8px 18px;margin:0 auto 22px}
+  .heroes-2026-title span:first-child{font-size:clamp(34px,9vw,48px)!important;letter-spacing:.11em!important;padding-left:.11em}
+  .heroes-2026-title span:last-child{font-size:clamp(68px,17vw,92px)!important}
+  .heroes-2026-heading>p{font-size:12px;margin-top:14px}
+}
+@media(prefers-reduced-motion:reduce){
+  .heroes-2026-snow span,.heroes-2026-title span:first-child,.heroes-2026-title span:last-child{animation:none!important}
+}
