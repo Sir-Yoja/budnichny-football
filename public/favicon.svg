@@ -1,24 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 224">
   <g transform="translate(0,-45) scale(1,1.7)">
-
-  <g fill="none" stroke="#050505" stroke-width="18" stroke-linejoin="round" paint-order="stroke">
-    <text x="54" y="188" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="190" font-weight="900" letter-spacing="-22">БФ</text>
-  </g>
-  <g fill="#FF0050" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="190" font-weight="900">
-    <text x="48" y="188">БФ</text>
-  </g>
-  <g fill="#00AEEF" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="190" font-weight="900">
-    <text x="64" y="188">БФ</text>
-  </g>
-  <g fill="#fff" stroke="#050505" stroke-width="12" stroke-linejoin="round" paint-order="stroke" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="190" font-weight="900">
-    <text x="56" y="180">БФ</text>
-  </g>
-  <g>
-    <path d="M8 105h78l-12 20H0zM22 150h105l-14 17H10z" fill="#FF0050"/>
-    <path d="M394 82h110l-12 18H382zM404 148h108l-14 18H392z" fill="#00AEEF"/>
-    <path d="M8 180h75l-10 12H0zM438 112h74l-10 12h-74z" fill="#FF0050"/>
-    <path d="M0 75h58l-8 12H0zM454 184h58l-8 12h-58z" fill="#00AEEF"/>
-  </g>
-
+    <g font-family="Arial Black,DejaVu Sans,sans-serif" font-size="190" font-weight="900" font-style="italic" letter-spacing="-22">
+      <text x="48" y="188" fill="#FF0050">БФ</text>
+      <text x="62" y="188" fill="#00AEEF">БФ</text>
+    </g>
+    <g>
+      <path d="M8 105h78l-12 20H0zM22 150h105l-14 17H10z" fill="#FF0050"/>
+      <path d="M394 82h110l-12 18H382zM404 148h108l-14 18H392z" fill="#00AEEF"/>
+      <path d="M8 180h75l-10 12H0zM438 112h74l-10 12h-74z" fill="#FF0050"/>
+      <path d="M0 75h58l-8 12H0zM454 184h58l-8 12h-58z" fill="#00AEEF"/>
+    </g>
   </g>
 </svg>
