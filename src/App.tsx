@@ -340,6 +340,19 @@ export default function App(){
   // The hidden legacy iframe loads third-party scripts and must not gate the page startup.
   useEffect(()=>{void refresh();},[refresh]);
 
+  // Yandex.Metrika: count client-side tab changes as virtual page views.
+  const metrikaTabRef=useRef<Tab|null>(null);
+  useEffect(()=>{
+    if(metrikaTabRef.current===null){metrikaTabRef.current=tab;return;}
+    if(metrikaTabRef.current===tab)return;
+    metrikaTabRef.current=tab;
+    const ym=(window as any).ym;
+    if(typeof ym==='function'){
+      const titles:Record<Tab,string>={home:'Главная',rating:'Рейтинг',heroes:'Герои',admin:'Администрирование',account:'Аккаунт'};
+      ym(116693194,'hit',`${window.location.origin}${window.location.pathname}#${tab}`,{title:`${titles[tab]} — Будничный футбол`});
+    }
+  },[tab]);
+
   const onLoad=()=>{
     const w=getEngine();
     if(w?.sb && !(w as any).__oauthBridgeInstalled){
