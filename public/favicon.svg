@@ -1,35 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <circle cx="256" cy="256" r="226" fill="none" stroke="#00AEEF" stroke-width="12"/>
-  <circle cx="250" cy="256" r="194" fill="none" stroke="#FF0050" stroke-width="12"/>
-  <circle cx="262" cy="256" r="188" fill="#fff" stroke="#00AEEF" stroke-width="10"/>
-  <g fill="#050505" stroke="#050505" stroke-width="10" stroke-linejoin="round">
-    <path d="M256 91 307 128 288 188 224 188 205 128Z"/>
-    <path d="M106 204 164 180 205 222 183 283 119 298 91 250Z"/>
-    <path d="M406 204 421 250 393 298 329 283 307 222 348 180Z"/>
-    <path d="M165 367 183 307 224 286 288 286 329 307 347 367 256 421Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 256">
+  <g fill="none" stroke="#050505" stroke-width="18" stroke-linejoin="round" paint-order="stroke">
+    <text x="54" y="188" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="190" font-weight="900">БФ</text>
   </g>
-  <g fill="none" stroke="#FF0050" stroke-width="8" stroke-linejoin="round">
-    <path d="M256 91 307 128 288 188"/>
-    <path d="M106 204 164 180 205 222"/>
-    <path d="M406 204 348 180 307 222"/>
-    <path d="M165 367 183 307 224 286"/>
+  <g fill="#FF0050" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="190" font-weight="900">
+    <text x="48" y="188">БФ</text>
   </g>
-  <g fill="none" stroke="#00AEEF" stroke-width="8" stroke-linejoin="round">
-    <path d="M256 91 205 128 224 188"/>
-    <path d="M106 204 119 298 183 283"/>
-    <path d="M406 204 393 298 329 283"/>
-    <path d="M347 367 329 307 288 286"/>
+  <g fill="#00AEEF" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="190" font-weight="900">
+    <text x="64" y="188">БФ</text>
   </g>
-  <path d="M256 91 307 128 288 188 224 188 205 128Z" fill="#050505"/>
-  <path d="M106 204 164 180 205 222 183 283 119 298 91 250Z" fill="#050505"/>
-  <path d="M406 204 421 250 393 298 329 283 307 222 348 180Z" fill="#050505"/>
-  <path d="M165 367 183 307 224 286 288 286 329 307 347 367 256 421Z" fill="#050505"/>
-  <g font-family="Arial Black, DejaVu Sans, sans-serif" font-size="154" font-weight="900" text-anchor="middle">
-    <text x="202" y="302" fill="#FF0050">Б</text>
-    <text x="210" y="302" fill="#00AEEF">Б</text>
-    <text x="206" y="294" fill="#fff">Б</text>
-    <text x="337" y="302" fill="#FF0050">Ф</text>
-    <text x="345" y="302" fill="#00AEEF">Ф</text>
-    <text x="341" y="294" fill="#fff">Ф</text>
+  <g fill="#fff" stroke="#050505" stroke-width="12" stroke-linejoin="round" paint-order="stroke" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="190" font-weight="900">
+    <text x="56" y="180">БФ</text>
+  </g>
+  <g>
+    <path d="M8 105h78l-12 20H0zM22 150h105l-14 17H10z" fill="#FF0050"/>
+    <path d="M394 82h110l-12 18H382zM404 148h108l-14 18H392z" fill="#00AEEF"/>
+    <path d="M8 180h75l-10 12H0zM438 112h74l-10 12h-74z" fill="#FF0050"/>
+    <path d="M0 75h58l-8 12H0zM454 184h58l-8 12h-58z" fill="#00AEEF"/>
   </g>
 </svg>
